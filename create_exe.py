@@ -41,6 +41,9 @@ class BuildConfig:
     # Individual files to include in bundle
     DATA_FILES = [
         ("configuration.json", "."),
+        # the camera watcher runs as a script (with the system Python), so it has to be inside the exe too
+        ("src/watcher_rpi_camera.py", "src"),
+        ("src/watcher_gui.py", "src"),
         ("file.ini", ".") if (PROJECT_ROOT / "file.ini").exists() else None,
         ("local_settings.json", ".") if (PROJECT_ROOT / "local_settings.json").exists() else None,
     ]
@@ -138,6 +141,8 @@ def copy_config_files():
     files_copied = []
 
     for src_file, dest_dir in BuildConfig.DATA_FILES:
+        if dest_dir != ".":
+            continue  # only bundled inside the exe
         src = BuildConfig.PROJECT_ROOT / src_file
         if src.exists():
             dest = BuildConfig.DIST_DIR / src_file
