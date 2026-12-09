@@ -24,6 +24,10 @@ def check_connected(f: FT) -> FT:
 Serializable = Union[None, int, float, str, List, Dict]
 
 
+class TransportError(RuntimeError):
+    """The TCP connection to the service is broken."""
+
+
 class RequestResponseClient:
     """TCP client to be used with tester device clients.
 
@@ -60,6 +64,18 @@ class RequestResponseClient:
         self._auto_reconnect_once = auto_reconnect_once
         self._rx_buffer = bytearray()
         self._lock = threading.RLock()
+        self.auto_reconnect = True  # False: a broken connection raises TransportError instead of reconnecting
+
+    @property
+    def io_timeout(self) -> float:
+        """Seconds to wait for an answer of the server."""
+        return self._io_timeout
+
+    @io_timeout.setter
+    def io_timeout(self, value: float) -> None:
+        self._io_timeout = value
+        if self._client is not None:
+            self._client.settimeout(value)
 
 
     @property
@@ -83,6 +99,8 @@ class RequestResponseClient:
             print(f"RequestResponseClient reconnect: {reason}")
 
         self.disconnect()
+        if not self.auto_reconnect:
+            raise TransportError(reason or "connection lost")
         sleep(self.RETRY_SLEEP)
         self.connect()
 
@@ -146,7 +164,7 @@ class RequestResponseClient:
             self.empty()
             self._client.sendall(payload)
         except (socket.timeout, BrokenPipeError, ConnectionResetError, OSError) as e:
-            raise RuntimeError(f"Failed to send request: {e}") from e
+            raise TransportError(f"Failed to send request: {e}") from e
 
     @check_connected
     def recv_response(self):
@@ -196,7 +214,7 @@ class RequestResponseClient:
                 f"{self.__tcp_ip}:{self.__tcp_port}"
             ) from e
         except (OSError, ConnectionError) as e:
-            raise RuntimeError(f"Failed to receive response: {e}") from e
+            raise TransportError(f"Failed to receive response: {e}") from e
 
     def request(self, data_out):
         

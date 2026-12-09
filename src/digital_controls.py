@@ -3,7 +3,6 @@ from collections import deque
 from PyQt6.QtCore import QRect, Qt
 from PyQt6.QtGui import QFont
 from DigitalBox.lib import activate_output
-from DigitalBox.dasConnect import SerialConnect
 from . import state
 from .styles import ButtonStyleOff2, ButtonStyleOn2, InputStyleOff, InputStyleOn
 from .heater_systems import detect_systems, display_name
@@ -30,9 +29,9 @@ class DigitalControlsMixin:
         print(f"TOTAL: {perf_counter() - t0:.3f}s")
 
     def _check_all_input(self):
-        # serial (COM) digital inputs are read here, in the worker thread,
-        # so the GUI thread does not block on the serial port
-        if isinstance(self.box, SerialConnect):
+        # digital inputs are read here, in the worker thread (serial, WiFi and RPI),
+        # so the GUI thread does not block when the box answers slowly or not at all
+        if self.box is not None:
             try:
                 self.serial_input = self.box.digital_in[:]
             except Exception:
@@ -338,12 +337,8 @@ class DigitalControlsMixin:
         """
         read digital input from digital box
         """
-        if isinstance(self.box, SerialConnect):
-            # value read by the worker thread (check_all_input)
-            state.input = self.serial_input or [False] * state.DigitalInput
-            return state.input
-        state.input = self.box.digital_in[:]
-        #print('input--->',input)
+        # value read by the worker thread (check_all_input)
+        state.input = self.serial_input or [False] * state.DigitalInput
         return state.input
 
     def auto_button_parameters_default(self,index):

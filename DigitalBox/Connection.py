@@ -138,7 +138,8 @@ class G800:
         parity=serial.PARITY_NONE,
         stopbits=serial.STOPBITS_ONE,
         bytesize=serial.EIGHTBITS,
-        timeout= 0.2)
+        timeout= 0.2,
+        write_timeout= 1.0)  # a stuck port must not block the caller for ever
         SERIAL1_PARAMS = {"device":self.comport}
         self.s1 = SerialStream(SERIAL1_PARAMS,self.baudrate)
         self.h1 = HisenseStrem(self.s1, DeviceFamily.OVEN,ChecksumType.CHECKSUM16)
@@ -376,7 +377,8 @@ class BIO24:
         parity=serial.PARITY_NONE,
         stopbits=serial.STOPBITS_ONE,
         bytesize=serial.EIGHTBITS,
-        timeout= 0.2)
+        timeout= 0.2,
+        write_timeout= 1.0)  # a stuck port must not block the caller for ever
     
     def connect(self):
         if self.FTDI.isOpen():

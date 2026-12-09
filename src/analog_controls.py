@@ -240,21 +240,21 @@ class AnalogControlsMixin:
         if state.beginPotValue[0] != self.readDigitalPot0:
             set_digital_pot(self,self.readDigitalPot0,tableIndex = 1,slider =1,chipSelect = 1)
             state.beginPotValue[0] = self.readDigitalPot0
-        elif state.beginPotValue[1] != self.readDigitalPot1:
+        if state.beginPotValue[1] != self.readDigitalPot1:
             set_digital_pot(self,self.readDigitalPot1,tableIndex = 1,slider =2,chipSelect = 1)
             state.beginPotValue[1] = self.readDigitalPot1
         ###############################digital potentiometer 2 ######################################################
-        elif state.beginPotValue[2] != self.readDigitalPot2:
+        if state.beginPotValue[2] != self.readDigitalPot2:
             set_digital_pot(self,self.readDigitalPot2,tableIndex = 2,slider =1,chipSelect = 2)
             state.beginPotValue[2] = self.readDigitalPot2
-        elif state.beginPotValue[3] != self.readDigitalPot3:
+        if state.beginPotValue[3] != self.readDigitalPot3:
             set_digital_pot(self,self.readDigitalPot3,tableIndex = 2,slider =2,chipSelect = 2)
             state.beginPotValue[3] = self.readDigitalPot3
-         ###############################digital potentiometer 3 ######################################################
-        elif state.beginPotValue[4] != self.readDigitalPot4:
+        ###############################digital potentiometer 3 ######################################################
+        if state.beginPotValue[4] != self.readDigitalPot4:
             set_digital_pot(self,self.readDigitalPot4,tableIndex = 3,slider =1,chipSelect = 3)
             state.beginPotValue[4] = self.readDigitalPot4      
-        elif state.beginPotValue[5] != self.readDigitalPot5:
+        if state.beginPotValue[5] != self.readDigitalPot5:
             set_digital_pot(self,self.readDigitalPot5,tableIndex = 3,slider =2,chipSelect = 3)
             state.beginPotValue[5] = self.readDigitalPot5
 

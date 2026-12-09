@@ -6,9 +6,23 @@ import socket
 import datetime
 import threading
 import re
+from contextlib import contextmanager
 SEND_TIME = 0.1
 ACK_MIN_VERSION = 3.20  # boxes with a higher version answer commands with "OK"
 PORT = 9001             #ESP32 Server Port   
+VERSION_RETRIES = 5     # the ESP32 reboots when the port is opened and may answer late
+VERSION_WAIT = 2.0      # seconds to wait for the answer of one version request
+VERSION_LINE = re.compile(r'(?<![\d.])(\d+\.\d+)(?![\d.])')  # number like 3.40 (not an IP address)
+SERIAL_VERSION_WAIT = 0.5   # seconds to wait for the answer of one request on the serial port
+SERIAL_QUICK_ATTEMPTS = 4   # requests before the box is reset
+SERIAL_RESET_ATTEMPTS = 8   # requests after the reset
+RESET_BOOT_TIME = 2         # seconds for the ESP32 to boot after the reset
+SERIAL_WRITE_TIMEOUT = 1.0  # a write which does not finish means a stuck port
+LOCK_TIMEOUT = 5.0          # seconds to wait until another thread finishes its serial exchange
+WIFI_CONNECT_TIMEOUT = 5.0  # seconds for the TCP connection to the ESP32
+WIFI_TIMEOUT = 3.0          # seconds to wait for an answer of the ESP32
+MAX_COMMAND_FAILURES = 2    # commands in a row without "OK" (after all resends) -> box is lost
+MAX_READ_FAILURES = 3       # digital input readings in a row without a valid answer -> box is lost
 ########################## COMMAND FOR BOX WITH ESP 32 ###########################
 MAIN = "SET_MAIN"
 DIGITAL_IN = "READ_IN_DATA"
@@ -39,6 +53,14 @@ analogOutDict = {
         7: "12,A",
     }
 
+def find_version(text):
+    """Version number from the box answer ("3.40"), None when the text has no version line."""
+    for line in text.splitlines():
+        match = VERSION_LINE.search(line)
+        if match:
+            return match.group(1)
+    return None
+
 def Convert(string):
     list1=[]
     list1[:0]=string
@@ -60,7 +82,97 @@ def convert_digital_in(read_digital_in):
     return all_digital_in
 
 
-class SerialConnect():
+class ConnectionGuard:
+    """
+    Detects a lost box (unplugged cable, WiFi gone, box does not answer):
+    - the port is closed and on_connection_lost() is called once
+    - every later call fails at once with ConnectionError instead of waiting for timeouts again
+    """
+    lost = False
+    command_failures = 0
+    read_failures = 0
+    on_connection_lost = None
+    aborted = False
+
+    def abort(self):
+        """Thread-safe: a connect() in progress stops at its next check (the user cancelled the connecting)."""
+        self.aborted = True
+
+    def _check_aborted(self):
+        if self.aborted:
+            raise ConnectionError("connecting cancelled")
+
+    def _reset_guard(self):
+        self.lost = False
+        self.command_failures = 0
+        self.read_failures = 0
+
+    def _check_alive(self):
+        if self.lost:
+            raise ConnectionError(f"Connection to {self.comport} is lost")
+
+    def _command_failed(self, command):
+        self.command_failures += 1
+        if self.command_failures >= MAX_COMMAND_FAILURES:
+            self._report_lost(f"no answer to {command}")
+
+    def _read_failed(self, what):
+        self.read_failures += 1
+        if self.read_failures >= MAX_READ_FAILURES:
+            self._report_lost(f"no valid answer to {what}")
+
+    def _report_lost(self, reason):
+        if self.lost:
+            return
+        self.lost = True
+        print(f"Connection to {self.comport} lost: {reason}")
+        try:
+            self.ser.close()
+        except Exception:
+            pass
+        callback = self.on_connection_lost
+        if callback is not None:
+            try:
+                callback()
+            except Exception:
+                traceback.print_exc()
+
+
+class GuardedPort:
+    """
+    Wraps a serial port / socket: an I/O error loses the box at once,
+    a lost box fails at once (without waiting for a timeout again).
+    A timeout is not an error of the port, the caller decides what it means.
+    """
+    def __init__(self, port, owner):
+        self._port = port
+        self._owner = owner
+
+    def __getattr__(self, name):
+        attribute = getattr(self._port, name)
+        if not callable(attribute):
+            return attribute
+
+        def guarded(*args, **kwargs):
+            if name != "close":
+                self._owner._check_alive()
+            try:
+                result = attribute(*args, **kwargs)
+            except TimeoutError:
+                raise
+            except OSError as error:  # includes serial.SerialException
+                if name == "close":
+                    raise
+                self._owner._report_lost(f"{name}: {error}")
+                raise ConnectionError(f"{name}: {error}") from error
+            if name == "recv" and not result:  # the box closed the connection
+                self._owner._report_lost("connection closed by the box")
+                raise ConnectionError("connection closed by the box")
+            return result
+        return guarded
+
+
+class SerialConnect(ConnectionGuard):
     """
     Connect to digital box:
     example:
@@ -92,15 +204,30 @@ class SerialConnect():
         self.lock = threading.RLock()
         # None = unknown, True = box answers "OK", False = box does not answer
         self.ack = None
-    def _send_command(self, command, retries=3, read_attempts=10):
+    @contextmanager
+    def _exclusive(self):
+        """Only one thread talks to the box at a time (but never wait for it forever)."""
+        if not self.lock.acquire(timeout=LOCK_TIMEOUT):
+            raise TimeoutError("serial port is busy")
+        try:
+            yield
+        finally:
+            self.lock.release()
+
+    def _send_command(self, command, retries=3, read_attempts=5):
         """
         Send command and wait for OK response.
 
         Returns:
             bool
+        raises ConnectionError when the box is lost
         """
-        with self.lock:
-            return self._send_command_locked(command, retries, read_attempts)
+        with self._exclusive():
+            self._check_alive()
+            result = self._send_command_locked(command, retries, read_attempts)
+        if not result:
+            self._check_alive()  # the failed command may have lost the box
+        return result
 
     def _send_command_locked(self, command, retries, read_attempts):
         # box firmware without acknowledgment: send only (as before)
@@ -135,6 +262,7 @@ class SerialConnect():
 
                 if response.startswith("OK"):
                     self.ack = True
+                    self.command_failures = 0
                     print(
                         f"Command OK in {time() - t0:.3f}s"
                     )
@@ -143,6 +271,7 @@ class SerialConnect():
             print(f"No response -> resend command: {command}")
 
         print(f"Command failed: {command}")
+        self._command_failed(command)
         return False
     
     def connect(self):
@@ -155,26 +284,29 @@ class SerialConnect():
         self.ser.connect((self.comport, port))
           
         """
+        self._reset_guard()
         try:
             self.ser = serial.Serial()
             self.ser.baudrate = 115200
             self.ser.port = self.comport
             self.ser.timeout= 0.2
+            self.ser.write_timeout = SERIAL_WRITE_TIMEOUT
             self.ser.setDTR(False)
             self.ser.setRTS(False)
             self.ser.open()
             self.ser.reset_input_buffer()
             self.ser.reset_output_buffer()
-            sleep(3)
             ##################check version #############
-            self.ser.write(f'{CHECK_VERSION}'.encode())
-            sleep(SEND_TIME*10)
-            VERSION = self.ser.readline().decode().strip()
+            VERSION = self.read_version(SERIAL_QUICK_ATTEMPTS)
+            if not VERSION:
+                print('Version not received -> reset box')
+                self._check_aborted()
+                self.reset_box()
+                VERSION = self.read_version(SERIAL_RESET_ATTEMPTS)
             print('VERZIJA:',VERSION)
             # box versions <= 3.20 do not answer commands with "OK"
-            match = re.search(r'\d+(\.\d+)?', VERSION)
-            if match:
-                self.ack = float(match.group()) > ACK_MIN_VERSION
+            if find_version(VERSION):
+                self.ack = float(VERSION) > ACK_MIN_VERSION
                 print('Command feedback:', self.ack)
         except:
             print('Device disconnected')
@@ -186,13 +318,43 @@ class SerialConnect():
                 f.write(f'{errorNumber*2}\n')
             f.close()
             self.ser.close()
+            raise
+        self.ser = GuardedPort(self.ser, self)  # from now on a lost box is detected
         return VERSION
+
+    def read_version(self, attempts):
+        """
+        Ask for the version until the box answers with a version number.
+        Returns "3.40" or "" when the box did not send any version.
+        """
+        self.ser.reset_input_buffer()
+        for attempt in range(attempts):
+            self._check_aborted()
+            self.ser.write(f'{CHECK_VERSION}'.encode())
+            deadline = time() + SERIAL_VERSION_WAIT
+            while time() < deadline:
+                version = find_version(self.ser.readline().decode(errors="ignore"))
+                if version:
+                    return version
+            print(f'Version not received ({attempt + 1}/{attempts})')
+        return ""
+
+    def reset_box(self):
+        """Pulse EN of the ESP32 (RTS) and wait until it has booted."""
+        self.ser.setDTR(False)
+        self.ser.setRTS(True)
+        sleep(0.1)
+        self.ser.setRTS(False)
+        sleep(RESET_BOOT_TIME)
         
     def disconnect(self):
         """
         close serial connection
         """
-        self.ser.close()
+        try:
+            self.ser.close()
+        except OSError:
+            pass
     ######################### main on/off #########################
     @property
     def main(self):
@@ -224,10 +386,17 @@ class SerialConnect():
         - self.box.digital[0,1,2] # get digital in (0,1,2)
         - return type bool
         """
-        with self.lock:
+        with self._exclusive():
+            self._check_alive()
             self.ser.write(f'{DIGITAL_IN}'.encode())
             sleep(SEND_TIME)
-            return convert_digital_in(self.ser.readline().decode())
+            try:
+                value = convert_digital_in(self.ser.readline().decode())
+            except (IndexError, ValueError):  # no answer or garbage
+                self._read_failed(DIGITAL_IN)
+                raise
+            self.read_failures = 0
+            return value
     ########################## digital_out #########################
     @property
 
@@ -342,7 +511,8 @@ class SerialConnect():
        
         read_pwm_all[1]['d'] get duty form pwm 2
         """
-        with self.lock:
+        with self._exclusive():
+            self._check_alive()
             self.ser.write(f'{READ_PWM},1'.encode())
             sleep(SEND_TIME)
             f1 = self.ser.readline().decode().strip()
@@ -477,14 +647,15 @@ class SerialConnect():
         return
         list [adc0]
         """
-        with self.lock:
+        with self._exclusive():
+            self._check_alive()
             self.ser.write(f'{READ_ADC}#'.encode())
             sleep(SEND_TIME*2)
             for index in range(4):
                 self._read_adc[index] = float(self.ser.readline().decode().strip())
         return self._read_adc
 
-class WifiEsp32Connect():
+class WifiEsp32Connect(ConnectionGuard):
     """
     Connect to digital box:
     example:
@@ -514,14 +685,16 @@ class WifiEsp32Connect():
         self._read_adc = [0,0,0,0]
     
     def connect(self):
+        self._reset_guard()
         try:
             self.ser = socket.socket() 
+            self.ser.settimeout(WIFI_CONNECT_TIMEOUT)  # an unreachable box must not block for ~20 s
             self.ser.connect((self.comport, PORT))
-            sleep(3)
-            self.ser.send(f'{CHECK_VERSION}#'.encode())
-            sleep(SEND_TIME)
-            self.ser.settimeout(4)
-            VERSION = self.ser.recv(1024).decode().strip()
+            self._check_aborted()
+            sleep(0.5)  # the version request is repeated, a longer pause is not needed
+            VERSION = self.read_version()
+            self.ser.settimeout(WIFI_TIMEOUT)  # timeout of the later readings
+            print('VERZIJA:',VERSION)
         except:
             print('Device disconnected')
             x = datetime.datetime.now()
@@ -532,12 +705,39 @@ class WifiEsp32Connect():
                 f.write(f'{errorNumber*2}\n')
             f.close()
             self.ser.close()
+            raise
+        self.ser = GuardedPort(self.ser, self)  # from now on a lost box is detected
         return VERSION
+
+    def read_version(self):
+        """
+        Ask for the version until the box answers with a version number.
+        Returns "3.40" or "" when the box did not send any version.
+        """
+        self.ser.settimeout(VERSION_WAIT)
+        for attempt in range(VERSION_RETRIES):
+            self._check_aborted()
+            self.ser.send(f'{CHECK_VERSION}#'.encode())
+            try:
+                version = find_version(self.ser.recv(1024).decode(errors="ignore"))
+            except socket.timeout:
+                version = None
+            if version:
+                return version
+            print(f'Version not received ({attempt + 1}/{VERSION_RETRIES})')
+            sleep(SEND_TIME*10)
+        return ""
     
     def disconnect(self):
-        self.ser.send(f'STOP#'.encode())
-        sleep(SEND_TIME)
-        self.ser.close()
+        try:
+            self.ser.send(f'STOP#'.encode())
+            sleep(SEND_TIME)
+        except OSError:  # the box is already gone
+            pass
+        try:
+            self.ser.close()
+        except OSError:
+            pass
     
     ######################### main on/off #########################
     @property
@@ -574,7 +774,13 @@ class WifiEsp32Connect():
         """
         self.ser.send(f'{DIGITAL_IN}#'.encode())
         sleep(SEND_TIME*4)
-        return convert_digital_in(self.ser.recv(1024).decode())
+        try:
+            value = convert_digital_in(self.ser.recv(1024).decode())
+        except (TimeoutError, IndexError, ValueError):  # no answer or garbage
+            self._read_failed(DIGITAL_IN)
+            raise
+        self.read_failures = 0
+        return value
     ########################## digital_out #########################
     @property
 

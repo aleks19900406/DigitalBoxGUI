@@ -32,7 +32,7 @@ POT_OVERLAP_TOLERANCE = 5
 NOT_DELETABLE = EDITOR_BUTTONS
 # texts that must not be renamed: BOX CONNECT / SELECT MARKS / SAVE DATA and the ADDITIONAL FUNCTIONS buttons
 NOT_RENAMEABLE = ("label_connect", "label_marks", "label_saveFile", "warningMessageAddFunction",
-                  "ButtonHusaModel", "ButtonPyroSystem", "ButtonAutomation", "ButtonG800", "ButtonBIO24",
+                  "ButtonHusaModel", "ButtonStatusAutoTests", "ButtonAutomation", "ButtonG800", "ButtonBIO24",
                   "ConnectToDevice", "ButtonCreateAutoTest", "RefreshingConnection", "startStopSaving", "on_off")
 # the mouse must move this far (design pixels) before a press on an editor button becomes a drag
 CLICK_DRAG_DISTANCE = 10

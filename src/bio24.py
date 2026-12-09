@@ -2,7 +2,8 @@ import datetime
 import os
 import traceback
 from pathlib import Path
-from time import sleep
+from .responsive import call_responsive, quiet, Cancelled
+from .responsive import responsive_sleep as sleep  # a pause which does not freeze the window
 import openpyxl
 from PyQt6 import QtGui
 from PyQt6.QtWidgets import QMainWindow
@@ -21,6 +22,11 @@ from .workers import Worker
 from .devices import listDeviceConnection, serial_port_name
 from .helpers import dataFile, listLanguageCraft, listVariantElements
 
+CONNECT_TIMEOUT = 10           # seconds to open the serial port (a stuck driver must not freeze the window)
+ELEMENTS_CONNECT_TIMEOUT = 45  # seconds for the WiFi connection to the Elements device (it retries inside)
+ELEMENTS_COMMAND_TIMEOUT = 30  # seconds for one command of the Elements device (it resends and reopens inside)
+RELAY_FAILURE_LIMIT = 10       # consecutive empty relay answers (about 4 s) after which the device counts as lost
+
 
 class DeviceBio24(QMainWindow):
     def __init__(self):
@@ -28,6 +34,8 @@ class DeviceBio24(QMainWindow):
         ########################## SCREEN PATH CONVERT #############################
         self.connected = 0
         self.connectedElements = 0
+        self._relay_failures = 0
+        self._device_busy = False
         self.counter = 0
         self.refreshSaving = 1000
         DacTable = QT_DESIGNER / 'Bio24.ui'
@@ -102,6 +110,7 @@ class DeviceBio24(QMainWindow):
         ######################### Elements ################################        
         self.scan_thread = None
         self.scanner = None
+        self._connecting_dev = None  # Elements device which is being connected
         self.worker = Worker()
         self.worker.stepIncreased.connect(self.SaveBarShow)
         self.worker.moveToThread(self.saveBarThread)
@@ -134,6 +143,7 @@ class DeviceBio24(QMainWindow):
         ###########
         #self.device_connect_lang_2.setText('CONNECT TO DEVICE:')
         #self.device_connect_lang_2.setStyleSheet("color: green")
+        self.cancel_elements_connect()
         self.progress_label_IP.setVisible(True)
         self.AutoLanguage.stop()
         self.DeviceConnecteElements.setEnabled(True)
@@ -144,7 +154,7 @@ class DeviceBio24(QMainWindow):
         self.DeviceConnecteElements.clear()
         if self.connectedElements == 1:
             self.connectedElements = 0
-            self.dev.disconnect()
+            quiet(self.dev.disconnect)
         
         # clear combo but keep editable text if typed
         typed = self.DeviceConnecteElements.currentText()
@@ -165,6 +175,13 @@ class DeviceBio24(QMainWindow):
     def stop_scan(self):
         if self.scanner:
             self.scanner.stop()
+
+    def cancel_elements_connect(self):
+        """Ends the connecting to the Elements device which does not answer (the worker stops in the background)."""
+        dev = self._connecting_dev
+        if dev is not None:
+            self._connecting_dev = None
+            dev.abort()
 
     def add_ip(self, ip):
         # only add once
@@ -188,7 +205,20 @@ class DeviceBio24(QMainWindow):
         """
         color relay state ON/OFF
         """
-        for index,state in enumerate(list(self.device.check_relay().values())):
+        relays = self.device.check_relay()
+        if relays:
+            self._relay_failures = 0
+        else:
+            # check_relay swallows the errors; a device which keeps being silent is lost (cable unplugged)
+            self._relay_failures += 1
+            if self._relay_failures >= RELAY_FAILURE_LIMIT:
+                self._relay_failures = 0
+                print('BIO24 does not answer, disconnecting')
+                self.disconnectAll()
+                self.device_connect.setText('DEVICE DISCONNECTED:')
+                self.device_connect.setStyleSheet("color: red")
+                return
+        for index,state in enumerate(list(relays.values())):
             try:
                 if state == 'ON':
                     getattr(self, f'RELAY_{index}').setStyleSheet(InputStyleOn)
@@ -209,8 +239,8 @@ class DeviceBio24(QMainWindow):
         try:
             serial_port = serial_port_name(CONNECTBOX)
             if serial_port:
-                self.device = BIO24(serial_port,baudrate=115200)
-                self.device.connect()
+                self.device = call_responsive(BIO24, serial_port, baudrate=115200, timeout=CONNECT_TIMEOUT)
+                call_responsive(self.device.connect, timeout=CONNECT_TIMEOUT)
                 self.connected = 1
                 sleep(1)
                 self.device_connect.setText('CONNECT:')
@@ -224,11 +254,13 @@ class DeviceBio24(QMainWindow):
                 self.device_connect.setText('DEVICE DISCONNECTED:')
                 self.device_connect.setStyleSheet("color: red")
                 self.connected = 0
-                self.device.disconnect()
+                quiet(self.device.disconnect)
                 self.timer_relay_state.stop()
                 self.index_refreshing = 0
         except:
-            self.device.disconnect()
+            device = getattr(self, "device", None)
+            if device is not None:
+                quiet(device.disconnect)
             self.index_refreshing = 0
             self.timer_relay_state.stop()
             self.device_connect.setText('DEVICE DISCONNECTED:')
@@ -253,8 +285,8 @@ class DeviceBio24(QMainWindow):
         try:
             serial_port = serial_port_name(CONNECTBOX)
             if serial_port:
-                self.device = BIO24(serial_port,baudrate=921600)
-                self.device.connect()
+                self.device = call_responsive(BIO24, serial_port, baudrate=921600, timeout=CONNECT_TIMEOUT)
+                call_responsive(self.device.connect, timeout=CONNECT_TIMEOUT)
                 self.connected = 1
                 sleep(1)
                 self.device_connect_lang.setText('CONNECT:')
@@ -267,9 +299,11 @@ class DeviceBio24(QMainWindow):
                 self.device_connect_lang.setText('DEVICE DISCONNECTED:')
                 self.device_connect_lang.setStyleSheet("color: red")
                 self.connected = 0
-                self.device.disconnect()
+                quiet(self.device.disconnect)
         except Exception:
-            self.device.disconnect()
+            device = getattr(self, "device", None)
+            if device is not None:
+                quiet(device.disconnect)
             self.device_connect_lang.setText('DEVICE DISCONNECTED:')
             self.device_connect_lang.setStyleSheet("color: red")
             x = datetime.datetime.now()
@@ -289,9 +323,17 @@ class DeviceBio24(QMainWindow):
         - connect device G800
         - show warning message if device is disconnected
         """
+        if self._connecting_dev is not None:
+            return  # the device is already being connected (input is active while waiting)
+        dev = None
         try:
-            self.dev = DeviceConnection(method="wifi", host=f"{CONNECTBOX}", port=9005)
-            self.dev.connect()
+            dev = DeviceConnection(method="wifi", host=f"{CONNECTBOX}", port=9005)
+            self._connecting_dev = dev
+            # input stays active: the refresh button (start_scan) cancels a connecting to a wrong ip
+            call_responsive(dev.connect, timeout=ELEMENTS_CONNECT_TIMEOUT,
+                            cancel=lambda: self._connecting_dev is not dev, allow_input=True)
+            self._connecting_dev = None
+            self.dev = dev
             self.progress_label_IP.setVisible(False)
             self.connectedElements = 1
             sleep(1)
@@ -301,9 +343,18 @@ class DeviceBio24(QMainWindow):
             self.DeviceConnecteElements.setEnabled(False)
             self.setLanguageElemets.setEnabled(True)
             self.setVariantElements.setEnabled(True)
-          
+
+        except Cancelled:
+            if self.connectedElements == 0:
+                self.device_connect_lang_2.setText('DEVICE CONNECT:')
+                self.device_connect_lang_2.setStyleSheet("color: gray")
+
         except:
-            self.dev.disconnect()
+            if dev is not None:
+                dev.abort()
+                quiet(dev.disconnect)
+            if self._connecting_dev is dev:
+                self._connecting_dev = None
             self.connectedElements = 0
             self.device_connect_lang_2.setText('DEVICE DISCONNECTED:')
             self.device_connect_lang_2.setStyleSheet("color: red")
@@ -319,6 +370,27 @@ class DeviceBio24(QMainWindow):
                 f.write(f'{state.errorNumber*2}\n')
             f.close()
     
+    def _device_call(self, label, function, *args, timeout=CONNECT_TIMEOUT):
+        """
+        Send a command to the device without freezing the window.
+        A failed command stops the automatic language changes and marks the device as disconnected.
+        A command is skipped while the previous one is still running (the timers keep ticking meanwhile).
+        """
+        if self._device_busy:
+            return None
+        self._device_busy = True
+        try:
+            return call_responsive(function, *args, timeout=timeout)
+        except Exception as error:
+            print(f"Device does not answer: {error}")
+            self.AutoLanguage.stop()
+            self.AutoLanguageElements.stop()
+            label.setText('DEVICE DISCONNECTED:')
+            label.setStyleSheet("color: red")
+            return None
+        finally:
+            self._device_busy = False
+
     def resetLang(self):
         self.setLanguage.clear()
         self.setLanguage.addItems(listLanguageCraft())
@@ -333,12 +405,14 @@ class DeviceBio24(QMainWindow):
     
     def setlanguageElements(self):
         #print(self.setLanguageElemets.currentIndex())
-        self.dev.setLanguages(self.setLanguageElemets.currentIndex())
+        self._device_call(self.device_connect_lang_2, self.dev.setLanguages, self.setLanguageElemets.currentIndex(),
+                          timeout=ELEMENTS_COMMAND_TIMEOUT)
         self.setLanguageElemets.setStyleSheet(ButtonStyleOn)
     
     def setVariant(self):
         #print(self.setVariantElements.currentIndex())
-        self.dev.setModel(self.setVariantElements.currentIndex())
+        self._device_call(self.device_connect_lang_2, self.dev.setModel, self.setVariantElements.currentIndex(),
+                          timeout=ELEMENTS_COMMAND_TIMEOUT)
         self.setVariantElements.setStyleSheet(ButtonStyleOn)
     
     def doCheck(self):
@@ -368,7 +442,7 @@ class DeviceBio24(QMainWindow):
         if self.time_lang_change != self.change_language_time.value():
             self.time_lang_change = self.change_language_time.value()
             self.AutoLanguage.setInterval(int(self.change_language_time.value()*1000))
-        self.device.change_language_craft(self.lang_index)
+        self._device_call(self.device_connect_lang, self.device.change_language_craft, self.lang_index)
         lang_name =''.join([i for index,i in enumerate(state.ALL_LANG_CRAFT) if index == self.lang_index])
         self.setLanguage.addItem(lang_name)
         self.lang_index += 1
@@ -379,12 +453,13 @@ class DeviceBio24(QMainWindow):
         if self.time_lang_change != self.change_language_time_Elements.value():
             self.time_lang_change = self.change_language_time_Elements.value()
             self.AutoLanguageElements.setInterval(int(self.change_language_time_Elements.value()*1000))
-        self.dev.setLanguages(self.lang_index)
+        self._device_call(self.device_connect_lang_2, self.dev.setLanguages, self.lang_index,
+                          timeout=ELEMENTS_COMMAND_TIMEOUT)
         lang_name =''.join([i for index,i in enumerate(state.ALL_LANG_CRAFT) if index == self.lang_index])
         self.setLanguageElemets.addItem(lang_name)
         self.lang_index += 1
     def setlanguage(self,lang):
-        self.device.change_language_craft(self.setLanguage.currentIndex())
+        self._device_call(self.device_connect_lang, self.device.change_language_craft, self.setLanguage.currentIndex())
         self.setLanguage.setStyleSheet(ButtonStyleOn)
         
     def disconnectAll_lang(self):
@@ -402,7 +477,7 @@ class DeviceBio24(QMainWindow):
         self.DeviceConnectLang.addItems(listDeviceConnection())
         if self.connected == 1:
             self.connected = 0
-            self.device.disconnect()
+            quiet(self.device.disconnect)
        
     def disconnectAll(self):
         """
@@ -418,7 +493,7 @@ class DeviceBio24(QMainWindow):
         self.DeviceConnect.addItems(listDeviceConnection())
         if self.connected == 1:
             self.connected = 0
-            self.device.disconnect()
+            quiet(self.device.disconnect)
             self.index_refreshing = 0
             self.timer_relay_state.stop()
     #EXCEL
@@ -608,6 +683,7 @@ class DeviceBio24(QMainWindow):
         """
         - close BIO24
         """
+        self.cancel_elements_connect()
         state.mainWindow.closeScreenBio24()
         self.disconnectAll()
         if hasattr(self, "dev") and self.dev is not None:

@@ -12,6 +12,20 @@ from .scaling import make_scalable
 from .styles import ButtonStyleOff, ButtonStyleOff2, MainScreenStyle
 
 
+def _list_test_dirs():
+    """Departments with tests; a missing folder gives an empty list instead of a crash on start."""
+    try:
+        return [name for name in os.listdir(AUTO_TEST_PATH)
+                if os.path.isdir(os.path.join(AUTO_TEST_PATH, name))]
+    except OSError as error:
+        print(f'auto test folder is not readable: {error}')
+        return []
+
+
+def _decode(data):
+    return bytes(data).decode('utf8', errors='replace')
+
+
 class CreateAutoTest(QMainWindow):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -19,11 +33,12 @@ class CreateAutoTest(QMainWindow):
         self.DictRunTest ={}
         # to store files in a list
         self.listDirectory = []
-        self.dir_list = os.listdir(AUTO_TEST_PATH)
+        self.dir_list = _list_test_dirs()
         self.dir_list.insert(0,'')
         self.fileType = ".py"
         self.index = 0
         self.pQ = None
+        self.all_processes = []
         self.setWindowTitle('AUTO TEST')
         self.setGeometry(100, 100, 900, 900)
         self.setStyleSheet(MainScreenStyle)
@@ -128,7 +143,7 @@ class CreateAutoTest(QMainWindow):
             iterator = QTreeWidgetItemIterator(self.tree,QTreeWidgetItemIterator.IteratorFlag.Checked)
             while iterator.value():
                 self.item = iterator.value()
-                res = any(self.item.text(0) in ele for ele in self.DictRunTest[self.listDirectory[index]])
+                res = any(self.item.text(0) in ele for ele in self.DictRunTest.get(self.listDirectory[index], []))
                 if self.fileType in self.item.text(0): 
                     if res is True:
                         print('!!!!!!!!!!!!!!!!!!!!!!!!!!!!!',self.item.text(0)) 
@@ -158,17 +173,12 @@ class CreateAutoTest(QMainWindow):
         self.tree.setEnabled(True)     
     
     def handle_stderr(self):
-        data = self.pQ.readAllStandardError()
-        stderr = bytes(data).decode("utf8")
-        #progress = simple_percent_parser(stderr)
-        #if progress:
-            #self.progress.setValue(progress)
-        self.message(stderr)
+        process = self.sender() or self.pQ  # every test has its own process
+        self.message(_decode(process.readAllStandardError()))
        
     def handle_stdout(self):
-        data = self.pQ.readAllStandardOutput()
-        stdout = bytes(data).decode("utf8")
-        self.message(stdout)
+        process = self.sender() or self.pQ
+        self.message(_decode(process.readAllStandardOutput()))
 
     def handle_state(self, state):
         states = {
@@ -176,7 +186,7 @@ class CreateAutoTest(QMainWindow):
             QProcess.ProcessState.Starting: 'Starting',
             QProcess.ProcessState.Running: 'Running',
         }
-        state_name = states[state]
+        state_name = states.get(state, str(state))
         self.message(f"State changed: {state_name}")
 
     def message(self, s):
@@ -192,12 +202,13 @@ class AutoRunScript(QMainWindow):
         self.DictRunTest ={}
         # to store files in a list
         self.listDirectory = []
-        self.dir_list = os.listdir(AUTO_TEST_PATH)
+        self.dir_list = _list_test_dirs()
         self.dir_list.insert(0,'')
         print('dirList',self.dir_list)
         self.fileType = ".py"
         self.index = 0
         self.pQ = None
+        self.all_processes = []
         self.setWindowTitle('AUTOMATION TEST')
         make_scalable(self, 500, 725)
         self.setStyleSheet(MainScreenStyle)
@@ -295,7 +306,7 @@ class AutoRunScript(QMainWindow):
             while iterator.value():
                 print('ok123')
                 self.item = iterator.value()
-                res = any(self.item.text(0) in ele for ele in self.DictRunTest[self.listDirectory[index]])
+                res = any(self.item.text(0) in ele for ele in self.DictRunTest.get(self.listDirectory[index], []))
                 if self.fileType in self.item.text(0): 
                     if res is True:
                         #self.pQ = QProcess(self)
@@ -324,17 +335,12 @@ class AutoRunScript(QMainWindow):
         self.tree.setEnabled(True)     
     
     def handle_stderr(self):
-        data = self.pQ.readAllStandardError()
-        stderr = bytes(data).decode("utf8")
-        #progress = simple_percent_parser(stderr)
-        #if progress:
-            #self.progress.setValue(progress)
-        self.message(stderr)
+        process = self.sender() or self.pQ  # every test has its own process
+        self.message(_decode(process.readAllStandardError()))
        
     def handle_stdout(self):
-        data = self.pQ.readAllStandardOutput()
-        stdout = bytes(data).decode("utf8")
-        self.message(stdout)
+        process = self.sender() or self.pQ
+        self.message(_decode(process.readAllStandardOutput()))
 
     def handle_state(self, state):
         states = {
@@ -342,7 +348,7 @@ class AutoRunScript(QMainWindow):
             QProcess.ProcessState.Starting: 'Starting',
             QProcess.ProcessState.Running: 'Running',
         }
-        state_name = states[state]
+        state_name = states.get(state, str(state))
         self.message(f"State changed: {state_name}")
 
     def message(self, s):

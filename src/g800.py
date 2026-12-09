@@ -1,7 +1,9 @@
 import datetime
 import traceback
+from functools import wraps
 from pathlib import Path
-from time import sleep
+from .responsive import call_responsive, quiet
+from .responsive import responsive_sleep as sleep  # a pause which does not freeze the window
 from PyQt6.QtWidgets import QMainWindow
 from PyQt6.uic import loadUi
 from DigitalBox.Connection import G800, data
@@ -13,12 +15,35 @@ from .styles import ButtonStyleOff2, ButtonStyleOn, ButtonStyleWhite
 from .devices import listDeviceConnection, serial_port_name
 from .helpers import listLanguages
 
+CONNECT_TIMEOUT = 10  # seconds to open the serial port (a stuck driver must not freeze the window)
+
+
+def device_call(method):
+    """
+    A command to the device: runs only when the device is connected and no other command is running
+    (the timers must not send in the middle of a sequence), and a failing device (unplugged cable)
+    ends in the disconnected state instead of an exception in every timer tick.
+    """
+    @wraps(method)
+    def wrapper(self, *args, **kwargs):
+        if self._device_busy or self.connected != 1:
+            return None
+        self._device_busy = True
+        try:
+            return method(self, *args, **kwargs)
+        except Exception as error:
+            self._device_lost(error)
+        finally:
+            self._device_busy = False
+    return wrapper
+
 
 class DeviceG800(QMainWindow):
     def __init__(self):
         super().__init__()
         ########################## SCREEN PATH CONVERT #############################
         self.connected = 0
+        self._device_busy = False
         self.counter = 0
         DacTable = QT_DESIGNER / 'H800.ui'
         loadUi(str(DacTable), self)
@@ -104,6 +129,7 @@ class DeviceG800(QMainWindow):
         else:
             self.AutoButton.stop()
     
+    @device_call
     def change_lang(self):
         self.setLanguage.clear()
         if self.lang_index == self.lang_max_index + 1:
@@ -116,6 +142,7 @@ class DeviceG800(QMainWindow):
         self.setLanguage.addItem(lang_name)
         self.lang_index += 1
     
+    @device_call
     def timer_button(self):
         try:
             self.device.button_ESP(index=self.saveButtonPush[self.counter])
@@ -124,6 +151,7 @@ class DeviceG800(QMainWindow):
         except IndexError:
             self.counter = 0
         
+    @device_call
     def button_clicked(self):
         self.counter += 1
         sender = int(self.sender().text().replace('T',''))
@@ -131,6 +159,7 @@ class DeviceG800(QMainWindow):
         self.textButton.setText(f'{self.saveButtonPush}')
         self.device.button_ESP(index=sender)
     
+    @device_call
     def enter_production(self):
         self.device.disconnectESP()
         self.device.connectESP()
@@ -141,6 +170,7 @@ class DeviceG800(QMainWindow):
         self.device.button_ESP(4)
         self.device.button_ESP(5)
 
+    @device_call
     def touch_test(self):
         self.device.button_ESP(16)
         sleep(1)
@@ -148,6 +178,7 @@ class DeviceG800(QMainWindow):
             self.device.button_ESP(index)
             sleep(0.2)
     
+    @device_call
     def agging_mode(self):
         self.device.disconnectESP()
         self.device.connectESP()
@@ -158,6 +189,7 @@ class DeviceG800(QMainWindow):
         self.device.button_ESP(1)
         self.device.button_ESP(4)
     
+    @device_call
     def demo_mode(self):
         self.device.disconnectESP()
         self.device.connectESP()
@@ -168,6 +200,7 @@ class DeviceG800(QMainWindow):
         self.device.button_ESP(5)
         self.device.button_ESP(9)
 
+    @device_call
     def reset(self):
         self.device.disconnectESP()
         self.device.connectESP()
@@ -181,8 +214,8 @@ class DeviceG800(QMainWindow):
             serial_port = serial_port_name(CONNECTBOX)
             if serial_port:
                 print('ok',serial_port)
-                self.device = G800(serial_port,baudrate=1000000)
-                self.device.connectESP()
+                self.device = call_responsive(G800, serial_port, baudrate=1000000, timeout=CONNECT_TIMEOUT)
+                call_responsive(self.device.connectESP, timeout=CONNECT_TIMEOUT)
                 self.connected = 1
                 sleep(1)
                 self.device_connect.setText('CONNECT:')
@@ -203,9 +236,11 @@ class DeviceG800(QMainWindow):
                 self.device_connect.setText('DEVICE DISCONNECTED:')
                 self.device_connect.setStyleSheet("color: red")
                 self.connected = 0
-                self.device.disconnectESP()
+                quiet(self.device.disconnectESP)
         except:
-            self.device.disconnectESP()
+            device = getattr(self, "device", None)
+            if device is not None:
+                quiet(device.disconnectESP)
             self.device_connect.setText('DEVICE DISCONNECTED:')
             self.device_connect.setStyleSheet("color: red")
             x = datetime.datetime.now()
@@ -244,12 +279,22 @@ class DeviceG800(QMainWindow):
         self.DeviceConnect.addItems(listDeviceConnection())
         if self.connected == 1:
             self.connected = 0
-            self.device.disconnectESP()
+            quiet(self.device.disconnectESP)
     
+    @device_call
     def setlanguage(self,lang):
         self.device.change_language(self.setLanguage.currentIndex())
         self.setLanguage.setStyleSheet(ButtonStyleOn)
         
+    def _device_lost(self, error):
+        """The device does not accept commands any more: stop the timers and go to the disconnected state."""
+        print(f'G800 device failed: {error}')
+        self.checkBox_auto_lang.setChecked(False)
+        self.checkBox_button_click.setChecked(False)
+        self.disconnectAll()
+        self.device_connect.setText('DEVICE DISCONNECTED:')
+        self.device_connect.setStyleSheet("color: red")
+
     def boxOffDeviceDisconnected(self):
         if self.connected == 1:
             self.device.disconnectESP()

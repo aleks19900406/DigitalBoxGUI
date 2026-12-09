@@ -4,12 +4,40 @@ import os
 import shutil
 import sys
 import tempfile
+import logging
+import threading
+import faulthandler
+from pathlib import Path
 from PyQt6.QtCore import QCoreApplication, QLockFile, Qt
 from PyQt6.QtWidgets import QApplication
 from . import state
 from .paths import APPLICATION_ROOT, PROJECT_ROOT
 from .splash import SplashScreen
 from .styles import apply_theme, saved_theme
+
+
+def setup_logging():
+    """Setup logging to file for debugging."""
+    log_dir = APPLICATION_ROOT / "logs"
+    log_dir.mkdir(parents=True, exist_ok=True)
+
+    log_file = log_dir / "app.log"
+
+    logging.basicConfig(
+        level=logging.DEBUG,
+        format='%(asctime)s - %(name)s - %(levelname)s - %(message)s',
+        handlers=[
+            logging.FileHandler(log_file),
+            logging.StreamHandler()
+        ]
+    )
+    logging.getLogger('paramiko.transport').setLevel(logging.WARNING)
+    logging.getLogger('PyQt6.uic').setLevel(logging.WARNING)  # logs every widget of every loaded .ui file
+    logger = logging.getLogger(__name__)
+    logger.info("=" * 70)
+    logger.info("Application started")
+    logger.info("=" * 70)
+    return logger
 
 
 def close_bootloader_splash():
@@ -22,6 +50,28 @@ def close_bootloader_splash():
 
 
 _instance_lock = None
+_fault_file = None
+
+
+def install_exception_hooks(logger):
+    """PyQt6 aborts the whole application on an unhandled exception in a slot: log it and keep running."""
+    global _fault_file
+
+    def log_exception(exc_type, exc, tb):
+        if issubclass(exc_type, KeyboardInterrupt):
+            sys.__excepthook__(exc_type, exc, tb)
+            return
+        logger.error("Unhandled exception", exc_info=(exc_type, exc, tb))
+
+    sys.excepthook = log_exception
+    threading.excepthook = lambda args: log_exception(args.exc_type, args.exc_value, args.exc_traceback)
+    try:
+        log_folder = Path(APPLICATION_ROOT) / "logs"
+        log_folder.mkdir(parents=True, exist_ok=True)
+        _fault_file = open(log_folder / "fault.log", "a")
+        faulthandler.enable(_fault_file)  # traceback of a hard crash (driver, Qt)
+    except OSError:
+        pass
 
 
 def acquire_single_instance():
@@ -70,6 +120,11 @@ def copy_application_resources():
 
 def launch():
     os.chdir(PROJECT_ROOT)
+
+    # Setup logging
+    logger = setup_logging()
+    install_exception_hooks(logger)
+
     app = QApplication(sys.argv)
     if not acquire_single_instance():
         close_bootloader_splash()

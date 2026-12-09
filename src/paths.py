@@ -1,6 +1,7 @@
 """Project resource locations."""
 
 import os
+import shutil
 import sys
 from pathlib import Path
 
@@ -24,6 +25,44 @@ def update_command():
     return [sys.executable, str(APPLICATION_ROOT / "update.py")]
 
 QT_DESIGNER = PROJECT_ROOT / "QT_designer"
+
+WATCHER_SCRIPT = "watcher_rpi_camera.py"
+
+
+def _python_interpreter():
+    """Python that can run the watcher script. The packaged application has none of its own
+    (sys.executable is the application), so WATCHER_PYTHON or the first Python on PATH is used."""
+    if not getattr(sys, "frozen", False):
+        return [sys.executable]
+    configured = os.environ.get("WATCHER_PYTHON")
+    if configured and Path(configured).is_file():
+        return [configured]
+    for name in ("pythonw", "python"):
+        found = shutil.which(name)
+        if found:
+            return [found]
+    launcher = shutil.which("py")
+    return [launcher, "-3"] if launcher else None
+
+
+def watcher_command():
+    """(command, working directory, what it runs) of the camera watcher, or None when it cannot be started.
+
+    The script watcher_rpi_camera.py is preferred; the packaged watcher_rpi_camera.exe is only the fallback
+    when there is no script or no Python to run it with."""
+    scripts = (
+        APPLICATION_ROOT / WATCHER_SCRIPT,
+        APPLICATION_ROOT.parent / "src" / WATCHER_SCRIPT,
+        PROJECT_ROOT / "src" / WATCHER_SCRIPT,
+    )
+    script = next((path for path in scripts if path.is_file()), None)
+    python = _python_interpreter() if script else None
+    if script and python:
+        return [*python, str(script)], str(script.parent), script.name
+    packaged = APPLICATION_ROOT / f"watcher_rpi_camera{EXECUTABLE_SUFFIX}"
+    if packaged.is_file():
+        return [str(packaged)], str(packaged.parent), packaged.name
+    return None
 
 BOX_MARKS_PATH = os.path.join("data","boxMarks")
 

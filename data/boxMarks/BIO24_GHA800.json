@@ -27,9 +27,11 @@
   },
   "DIGITAL_POT": {
     "0": "PT1000",
+    "1": "PT1000_test",
     "2": "MEAT_P",
     "3": "STEAM_G",
-    "4": "PT1000_GRIL"
+    "4": "PT1000_GRIL",
+    "5": "test"
   },
   "DAC_POT": {
     "0": "value0",

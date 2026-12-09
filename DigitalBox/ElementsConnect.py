@@ -8,10 +8,11 @@ from stream import StreamStack
 import socket
 import ctypes
 from enum import Enum, auto
-from time import sleep
+from time import sleep, monotonic
 from typing import  Union,Sequence, Tuple, Optional, List
 SLEEP_AFTER_CMD = 0.03
 MAX_RETRIES = 5  # how many times to try
+REACHABLE_WAIT = 5  # seconds to wait until the device answers on the network (per connection attempt)
 # --- Helpers -----------------------------------------------------------------
 
 def _bytes_hex(data: Union[bytes, bytearray]) -> str:
@@ -57,6 +58,7 @@ class NoInfoFilter(logging.Filter):
     def filter(self, record):
         return record.levelno != logging.INFO
 class DeviceConnection:
+    _aborted = False
 
     def __init__(self, method: str = "wifi", **kwargs):
         self.logger = logging.getLogger(__name__)
@@ -91,8 +93,24 @@ class DeviceConnection:
             return False
 
     # ----------------- Connect with retries -----------------
-    def connect(self, retries: int = 5, base_delay: float = 5.0):
+    def abort(self):
+        """Thread-safe: a connect() in progress stops within a fraction of a second."""
+        self._aborted = True
+
+    def _wait(self, seconds: float):
+        """sleep() which ends with ConnectionError as soon as connect() is aborted."""
+        end = monotonic() + seconds
+        while monotonic() < end:
+            if self._aborted:
+                raise ConnectionError("connecting cancelled")
+            sleep(min(0.1, max(0.0, end - monotonic())))
+        if self._aborted:
+            raise ConnectionError("connecting cancelled")
+
+    def connect(self, retries: int = 3, base_delay: float = 2.0):
+        # worst case: ~ retries * (REACHABLE_WAIT + open) + base_delay * (1 + 2 + ...) seconds
         for attempt in range(1, retries + 1):
+            self._wait(0)
             # Recreate StreamStack fresh on each attempt
             self._create_stream_stack()
 
@@ -100,24 +118,30 @@ class DeviceConnection:
             if isinstance(self.base_stream_params[0], type) and self.base_stream_params[0] is TCPStream:
                 wait_time = 0
                 while not self._is_device_reachable(self.host, self.port):
-                    sleep(1)
+                    self._wait(1)
                     wait_time += 1
-                    if wait_time > 10:
+                    if wait_time > REACHABLE_WAIT:
                         break
 
             # Try to open connection
             try:
                 self.logger.debug(f"Attempt {attempt}/{retries} to connect...")
                 self.his_protokol.open()
-                sleep(2)
+                self._wait(2)
                 self._connected = True
                 self.logger.info("Connected to device.")
                 return
             except Exception as e:
                 self._connected = False
+                if self._aborted:
+                    try:
+                        self.his_protokol.close()
+                    except Exception:
+                        pass
+                    raise ConnectionError("connecting cancelled")
                 delay = base_delay * attempt
                 self.logger.warning(f"Connection failed on attempt {attempt}: {e}, retrying in {delay}s")
-                sleep(delay)
+                self._wait(delay)
 
         raise ConnectionError(f"Failed to connect after {retries} attempts.")
 

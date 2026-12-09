@@ -1,10 +1,16 @@
 """Exercise selective updates (BOX_GUI, OvenDeviceConnect, update) with real, local Git repositories."""
 
+import base64
 import subprocess
 import tempfile
+import threading
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+from PyQt6.QtCore import QEventLoop, QTimer
+from PyQt6.QtWidgets import QApplication
+from src import simple_update
 from update import update_repository
 
 
@@ -95,6 +101,73 @@ class UpdateTests(unittest.TestCase):
             update_repository(self.local)
         self.assertEqual(self.read("BOX_GUI.exe"), "old gui")
         self.assertEqual(self.git(self.local, "rev-parse", "HEAD"), original_head)
+
+
+class GithubUpdateTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.app = QApplication.instance() or QApplication([])
+
+    def test_download_does_not_block_event_loop(self):
+        release = threading.Event()
+        loop = QEventLoop()
+        ticks = []
+
+        def download(url, executable, progress):
+            return release.wait(2)
+
+        with patch.object(simple_update, "download_and_update", side_effect=download):
+            worker = simple_update.DownloadUpdateThread("url", None, Path("app.exe"))
+            worker.finished.connect(loop.quit)
+            QTimer.singleShot(20, lambda: (ticks.append(True), release.set()))
+            worker.start()
+            loop.exec()
+            self.assertTrue(worker.success)
+            self.assertTrue(ticks)
+
+    def test_failed_replacement_restores_original(self):
+        with tempfile.TemporaryDirectory() as directory:
+            executable = Path(directory) / "app.exe"
+            executable.write_bytes(b"old")
+            response = unittest.mock.Mock(headers={"content-length": "3"}, status_code=200)
+            response.iter_content.return_value = [b"new"]
+            original_rename = Path.rename
+
+            def rename(path, destination):
+                if path.name == ".update_temp.exe":
+                    raise OSError("replacement failed")
+                return original_rename(path, destination)
+
+            with patch.object(simple_update.requests, "get", return_value=response), patch.object(Path, "rename", rename):
+                self.assertFalse(simple_update.download_and_update("url", executable))
+            self.assertEqual(executable.read_bytes(), b"old")
+
+    def test_release_notes_skip_files_section(self):
+        body = (
+            "Digital Box GUI 5.5.1\r\n\r\nPopravki posodabljanja\r\n"
+            "- Prenos poteka v ozadju; prikazan je napredek.\r\n"
+            "- Posodobitev prek gumba Update zdaj deluje:\r\n  - dodan uvoz `sys`;\r\n  zaprejo se okna.\r\n"
+            "* Naslov okna kaže različico.\r\n\r\nDatoteke\r\n"
+            "- DigitalBoxGUI.exe: uporablja jo gumb Update\r\n"
+        )
+        self.assertEqual(simple_update.release_notes(body), [
+            "Prenos poteka v ozadju; prikazan je napredek.",
+            "Posodobitev prek gumba Update zdaj deluje:",
+            "dodan uvoz `sys`; zaprejo se okna.",
+            "Naslov okna kaže različico.",
+        ])
+        self.assertEqual(simple_update.release_notes(None), [])
+
+    def test_installer_waits_for_current_process(self):
+        executable = Path("C:/Program Files/DigitalBoxGUI/DigitalBoxGUI.exe")
+        with patch.object(simple_update.subprocess, "Popen") as launch:
+            simple_update.schedule_update_restart(executable, executable.parent / ".update_installer.exe")
+        command = base64.b64decode(launch.call_args.args[0][-1]).decode("utf-16le")
+        self.assertIn("Wait-Process -Id", command)
+        self.assertIn("-Wait -PassThru", command)
+        self.assertIn("/S /D=", command)
+        self.assertIn(str(executable), command)
+        self.assertEqual(launch.call_args.kwargs["env"]["PYINSTALLER_RESET_ENVIRONMENT"], "1")
 
 
 if __name__ == "__main__":

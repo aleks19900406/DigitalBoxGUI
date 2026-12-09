@@ -209,8 +209,6 @@ class CreatePotTable(QMainWindow):
         -  open and clear txt file
         """
         self.SelectTable = potTable
-        if self.save_index >= 1:
-            self.f.close()
         self.save_index = 0
         #self.f = open(f'{BOX_DIGITAL_POT_PATH}/{self.SelectTable}.txt', 'w')
         self.SelectPotTable.setStyleSheet(ButtonStyleOn)
@@ -219,13 +217,16 @@ class CreatePotTable(QMainWindow):
         """
         - save value to selected txt file
         """
-        if self.save_index == 0:
-            self.f = open(f'{BOX_DIGITAL_POT_PATH}/{self.SelectTable}.txt', 'w')
-        self.f = open(f'{BOX_DIGITAL_POT_PATH}/{self.SelectTable}.txt', 'a')
-        #print('save value',self.save_index,self.SelectTable,self.Pot_box_value.value(),self.Pot_value.value())
-        self.f.writelines(f'{self.Pot_box_value.value()} {self.Pot_value.value()}\n')
+        mode = 'w' if self.save_index == 0 else 'a'  # the first saved value starts a new table
+        try:
+            with open(f'{BOX_DIGITAL_POT_PATH}/{self.SelectTable}.txt', mode) as f:
+                f.write(f'{self.Pot_box_value.value()} {self.Pot_value.value()}\n')
+        except OSError as error:
+            print(f'pot table can not be saved: {error}')
+            self.lableErrorPot.setText(f'Table can not be saved: {error}')
+            self.lableErrorPot.setVisible(True)
+            return
         self.save_index += 1
-        self.f.close()
         self.save_value.setEnabled(False)
         
     def closeEvent(self, event):
@@ -280,10 +281,12 @@ class CreateDacTable(QMainWindow):
         -  open and clear txt file
         """
         self.SelectTable = potTable
-        if self.save_index >= 1:
-            self.f.close()
         self.save_index = 0
-        self.f = open(f'{BOX_DIGITAL_DAC_PATH}/{self.SelectTable}.txt', 'w')
+        try:
+            with open(f'{BOX_DIGITAL_DAC_PATH}/{self.SelectTable}.txt', 'w'):  # clear the table
+                pass
+        except OSError as error:
+            print(f'dac table can not be cleared: {error}')
         self.SelectDacTable.setStyleSheet(ButtonStyleOn)
     
     def tableSelection(self):
@@ -296,11 +299,13 @@ class CreateDacTable(QMainWindow):
         """
         - save value to selected txt file
         """
-        self.f = open(f'{BOX_DIGITAL_DAC_PATH}/{self.SelectTable}.txt', 'a')
-        #print('save value',self.save_index,self.SelectTable,self.Dac_box_value.value(),self.Dac_value.value())
-        self.f.writelines(f'{self.Dac_box_value.value()} {self.Dac_value.value()}\n')
+        try:
+            with open(f'{BOX_DIGITAL_DAC_PATH}/{self.SelectTable}.txt', 'a') as f:
+                f.write(f'{self.Dac_box_value.value()} {self.Dac_value.value()}\n')
+        except OSError as error:
+            print(f'dac table can not be saved: {error}')
+            return
         self.save_index += 1
-        self.f.close()
         self.save_value.setEnabled(False)
         
     def closeEvent(self, event):

@@ -20,10 +20,12 @@ from pathlib import Path
 class BuildConfig:
     """Build configuration for DigitalBoxGUI application."""
 
-    APP_NAME = "DigitalBoxGUI"
-    APP_VERSION = "5.4.0"
+    APP_NAME = "BOX_GUI"   # installer name, install folder, registry key, program file
+    EXE_NAME = APP_NAME
+    APP_VERSION = "5.5.3"
 
     PROJECT_ROOT = Path(__file__).resolve().parent
+    ICON_FILE = PROJECT_ROOT / "data" / "images" / "other" / "elektronic.ico"
     BUILD_DIR = PROJECT_ROOT / "build"
     DIST_DIR = PROJECT_ROOT / "dist"
     SPEC_FILE = PROJECT_ROOT / "DigitalBoxGUI.spec"
@@ -108,7 +110,8 @@ exe = EXE(
     a.zipfiles,
     a.datas,
     [],
-    name='{BuildConfig.APP_NAME}',
+    name='{BuildConfig.EXE_NAME}',
+    icon=[r'{BuildConfig.ICON_FILE}'],
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,
@@ -217,7 +220,7 @@ def build_portable_exe():
         print("\n✗ PyInstaller failed!")
         return False
 
-    exe_path = BuildConfig.DIST_DIR / f"{BuildConfig.APP_NAME}.exe"
+    exe_path = BuildConfig.DIST_DIR / f"{BuildConfig.EXE_NAME}.exe"
     if exe_path.exists():
         size_mb = exe_path.stat().st_size / (1024*1024)
         print(f"\n✓ Portable EXE created successfully!")
@@ -277,14 +280,16 @@ InstallDir "C:\\{BuildConfig.APP_NAME}"
 ; Installer section
 Section "Install"
   SetOutPath "$INSTDIR"
-  File "{BuildConfig.DIST_DIR}\\{BuildConfig.APP_NAME}.exe"
+  Delete "$INSTDIR\\DigitalBoxGUI.exe"
+  File "{BuildConfig.DIST_DIR}\\{BuildConfig.EXE_NAME}.exe"
 {oven_exe_line}
 {config_files_install}
   ; Create shortcuts
+  SetShellVarContext current
   CreateDirectory "$SMPROGRAMS\\BOX_GUI"
-  CreateShortcut "$SMPROGRAMS\\BOX_GUI\\BOX_GUI.lnk" "$INSTDIR\\{BuildConfig.APP_NAME}.exe" "" "$INSTDIR\\{BuildConfig.APP_NAME}.exe" 0
+  CreateShortcut "$SMPROGRAMS\\BOX_GUI\\BOX_GUI.lnk" "$INSTDIR\\{BuildConfig.EXE_NAME}.exe" "" "$INSTDIR\\{BuildConfig.EXE_NAME}.exe" 0
   CreateShortcut "$SMPROGRAMS\\BOX_GUI\\Uninstall.lnk" "$INSTDIR\\uninstall.exe"
-  CreateShortcut "$DESKTOP\\BOX_GUI.lnk" "$INSTDIR\\{BuildConfig.APP_NAME}.exe" "" "$INSTDIR\\{BuildConfig.APP_NAME}.exe" 0
+  CreateShortcut "$DESKTOP\\BOX_GUI.lnk" "$INSTDIR\\{BuildConfig.EXE_NAME}.exe" "" "$INSTDIR\\{BuildConfig.EXE_NAME}.exe" 0
 
   ; Registry entries
   WriteRegStr HKLM "Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\{BuildConfig.APP_NAME}" "DisplayName" "{BuildConfig.APP_NAME}"
@@ -295,7 +300,7 @@ SectionEnd
 
 ; Uninstaller section
 Section "Uninstall"
-  Delete "$INSTDIR\\{BuildConfig.APP_NAME}.exe"
+  Delete "$INSTDIR\\{BuildConfig.EXE_NAME}.exe"
 {oven_uninstall_line}
 {config_files_uninstall}  Delete "$INSTDIR\\uninstall.exe"
   RMDir "$INSTDIR"

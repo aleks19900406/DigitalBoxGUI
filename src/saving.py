@@ -1,6 +1,6 @@
 import os
 import traceback
-from time import sleep
+from .responsive import responsive_sleep as sleep  # a pause which does not freeze the window (plain sleep in a worker thread)
 import openpyxl
 from PyQt6 import QtGui
 from .paths import DATA_SAVE, IMAGE_PATH_OTHER

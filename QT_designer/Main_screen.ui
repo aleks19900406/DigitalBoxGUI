@@ -1716,7 +1716,7 @@ p, li { white-space: pre-wrap; }
      <double>0.200000000000000</double>
     </property>
    </widget>
-   <widget class="QPushButton" name="ButtonPyroSystem">
+   <widget class="QPushButton" name="ButtonStatusAutoTests">
     <property name="geometry">
      <rect>
       <x>1280</x>
@@ -1726,7 +1726,7 @@ p, li { white-space: pre-wrap; }
      </rect>
     </property>
     <property name="text">
-     <string>PYRO SET SYSTEM</string>
+     <string>STATUS AUTO TESTS</string>
     </property>
     <property name="autoRepeat">
      <bool>true</bool>
@@ -3991,7 +3991,7 @@ selection-color: rgb(255, 170, 0);</string>
    <zorder>SetFrequencyOld</zorder>
    <zorder>OUT4</zorder>
    <zorder>SetVoltage1</zorder>
-   <zorder>ButtonPyroSystem</zorder>
+   <zorder>ButtonStatusAutoTests</zorder>
    <zorder>label_marks_8</zorder>
    <zorder>label_15</zorder>
    <zorder>readADC0</zorder>

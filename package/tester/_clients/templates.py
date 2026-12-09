@@ -7,7 +7,7 @@ from enum import Enum
 from typing import Any, Dict, List, Union
 from xmlrpc.client import ServerProxy, Transport
 
-from .request_response_client import RequestResponseClient, Serializable
+from .request_response_client import RequestResponseClient, Serializable, TransportError
 
 SERVER_ERROR_STR = "something went wrong on service side - contact support!"
 
@@ -178,6 +178,28 @@ class RawClient:
         self._ip = ip
         self._port = port
         self._client = RequestResponseClient(ip, port)
+        self.on_connection_lost = None  # called (from the worker thread) once when the connection breaks
+        self._closed = False
+        self._auto_recover = True
+
+    @property
+    def auto_recover(self) -> bool:
+        return self._auto_recover
+
+    @auto_recover.setter
+    def auto_recover(self, value: bool) -> None:
+        """False: never reconnect / restart the service, report the lost connection instead."""
+        self._auto_recover = bool(value)
+        self._client.auto_reconnect = bool(value)
+
+    @property
+    def io_timeout(self) -> float:
+        """Seconds to wait for an answer of the service (a busy RPi must not block the caller for long)."""
+        return self._client.io_timeout
+
+    @io_timeout.setter
+    def io_timeout(self, value: float) -> None:
+        self._client.io_timeout = value
 
     def __del__(self) -> None:
         try:
@@ -187,13 +209,31 @@ class RawClient:
 
 
     def connect(self) -> None:
+        self._closed = False
         self._client.connect()
 
     def disconnect(self) -> None:
+        self._closed = True
         try:
             self._client.disconnect()
         except Exception:
             pass
+
+    def restart_service(self) -> None:
+        """Restart the service on the RPi and reconnect (the box is reopened, the ESP reboots)."""
+        self._recover_service_connection()
+
+    def _report_connection_lost(self) -> None:
+        if self._closed:
+            return
+        self._closed = True
+        try:
+            self._client.disconnect()
+        except Exception:
+            pass
+        callback = self.on_connection_lost
+        if callback is not None:
+            callback()
 
 
     def _validate_response(
@@ -293,6 +333,11 @@ class RawClient:
 
             except Exception as exc:
                 last_exc = exc
+
+                if not self._auto_recover:
+                    if isinstance(exc, (TransportError, OSError)):
+                        self._report_connection_lost()
+                    raise
 
                 # Recovery samo za mrežne / transportne težave
                 if not self._should_recover_from_exception(exc):

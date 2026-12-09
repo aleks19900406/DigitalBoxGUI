@@ -87,20 +87,19 @@ def set_digital_pot(self,temp: int,tableIndex = 1,slider =1,chipSelect = 1):
             if len(line)> 1:
                 key,value  = line.split()
                 dict_table[float(key)] = value
-        
+
         tableMaxMin = [int(min(dict_table.items(), key=operator.itemgetter(0))[1]),int(max(dict_table.items(), key=operator.itemgetter(0))[1])]
-    
+
         if tableMaxMin[0] > tableMaxMin[1]:
             tableMaxSlider = tableMaxMin[0]
         else:
             tableMaxSlider =tableMaxMin[1]
         res = int((dict_table.get(temp)or dict_table[min(dict_table.keys(), key=lambda key: abs(key - temp))]))
-        #print('res',res)
         if slider==1:
             if tableMaxSlider <= 255:
                 if res <= 255:
                     self.box.set_digital_pot([chipSelect,0],res)
-            ############################################################   
+            ############################################################
             elif (tableMaxSlider > 255 and tableMaxSlider <= 255*2):
                 if res <= 255:
                     self.box.set_digital_pot([chipSelect,0],res)
@@ -120,7 +119,7 @@ def set_digital_pot(self,temp: int,tableIndex = 1,slider =1,chipSelect = 1):
                 elif res > 255*2 and res <= 255*3:
                     self.box.set_digital_pot([chipSelect,0,1],255)
                     self.box.set_digital_pot([chipSelect,2],res-255*2)
-            
+
             elif tableMaxSlider > 255*3:
                 if res <= 255:
                     self.box.set_digital_pot([chipSelect,0],res)
@@ -138,38 +137,54 @@ def set_digital_pot(self,temp: int,tableIndex = 1,slider =1,chipSelect = 1):
                     self.box.set_digital_pot([chipSelect,3],res-255*3)
         
         elif slider == 2:
+            # Za slider 2, trebamo prebrati MAX vrednost iz slider 1 da vemo kateri kanali so prosti
+            try:
+                OPEN_TABLE_SLIDER1 = open(f'{LOOKUP_TABLE}{tableIndex}.1.txt')
+                dict_table_slider1 = {}
+                for line in OPEN_TABLE_SLIDER1:
+                    if len(line) > 1:
+                        key, value = line.split()
+                        dict_table_slider1[float(key)] = value
+                tableMaxMin_slider1 = [int(min(dict_table_slider1.items(), key=operator.itemgetter(0))[1]), int(max(dict_table_slider1.items(), key=operator.itemgetter(0))[1])]
+                if tableMaxMin_slider1[0] > tableMaxMin_slider1[1]:
+                    tableMaxSlider_slider1 = tableMaxMin_slider1[0]
+                else:
+                    tableMaxSlider_slider1 = tableMaxMin_slider1[1]
+            except:
+                tableMaxSlider_slider1 = tableMaxSlider
+
             ######################################################
-            if res <= 255 and tableMaxSlider <= 255:
+            if res <= 255 and tableMaxSlider_slider1 <= 255:
                 self.box.set_digital_pot([chipSelect,1],res)
                 self.box.set_digital_pot([chipSelect,2,3],0)
-            elif res > 255 and res <= 255*2 and tableMaxSlider <= 255:
+            elif res > 255 and res <= 255*2 and tableMaxSlider_slider1 <= 255:
                 self.box.set_digital_pot([chipSelect,1],255)
                 self.box.set_digital_pot([chipSelect,2],res -255)
                 self.box.set_digital_pot([chipSelect,3],0)
-            elif res > 255*2 and res <= 255*3 and tableMaxSlider <= 255:
+            elif res > 255*2 and res <= 255*3 and tableMaxSlider_slider1 <= 255:
                 self.box.set_digital_pot([chipSelect,1,2],255)
-                self.box.set_digital_pot([chipSelect,3],res -255*2)  
-            elif res > 255*3 and tableMaxSlider <= 255:
+                self.box.set_digital_pot([chipSelect,3],res -255*2)
+            elif res > 255*3 and tableMaxSlider_slider1 <= 255:
                 self.box.set_digital_pot([chipSelect,1,2,3],255)
-                print(f'Table {tableIndex}.2 is to big > 765 table max slider  {tableIndex}.1 is {tableMaxSlider}')
+                print(f'Table {tableIndex}.2 is to big > 765 table max slider  {tableIndex}.1 is {tableMaxSlider_slider1}')
             #######################################################
-            if res <= 255 and (tableMaxSlider > 255 and tableMaxSlider <= 255*2):
+            if res <= 255 and (tableMaxSlider_slider1 > 255 and tableMaxSlider_slider1 <= 255*2):
                 self.box.set_digital_pot([chipSelect,2],res)
                 self.box.set_digital_pot([chipSelect,3],0)
-            elif (res > 255 and res <= 255*2) and (tableMaxSlider > 255 and tableMaxSlider <= 255*2):
+            elif (res > 255 and res <= 255*2) and (tableMaxSlider_slider1 > 255 and tableMaxSlider_slider1 <= 255*2):
                 self.box.set_digital_pot([chipSelect,2],255)
                 self.box.set_digital_pot([chipSelect,3],res -255)
-            elif res > 255*2 and (tableMaxSlider > 255 and tableMaxSlider <= 255*2):
+            elif res > 255*2 and (tableMaxSlider_slider1 > 255 and tableMaxSlider_slider1 <= 255*2):
                 self.box.set_digital_pot([chipSelect,2,3],255)
-                print(f'Table {tableIndex}.2 is to big > 510 table max slider  {tableIndex}.1 is {tableMaxSlider}')
+                print(f'Table {tableIndex}.2 is to big > 510 table max slider  {tableIndex}.1 is {tableMaxSlider_slider1}')
             #######################################################
-            if res <= 255 and (tableMaxSlider > 255*2 and tableMaxSlider <= 255*3):
+            if res <= 255 and (tableMaxSlider_slider1 > 255*2 and tableMaxSlider_slider1 <= 255*3):
                 self.box.set_digital_pot([chipSelect,3],res)
-            elif res > 255 and (tableMaxSlider > 255*2 and tableMaxSlider <= 255*3):
+            elif res > 255 and (tableMaxSlider_slider1 > 255*2 and tableMaxSlider_slider1 <= 255*3):
                 self.box.set_digital_pot([chipSelect,3],255)
-                print(f'Table {tableIndex}.2 is to big > 510 table max slider  {tableIndex}.1 is {tableMaxSlider}')
-            ####################################################### 
-            if  tableMaxSlider > 255*3:
+                print(f'Table {tableIndex}.2 is to big > 510 table max slider  {tableIndex}.1 is {tableMaxSlider_slider1}')
+            #######################################################
+            if  tableMaxSlider_slider1 > 255*3:
                 print(f'Table {tableIndex}.2 can not be used because table {tableIndex}.1 is to big !!!')
     except ValueError:
             print('Value not set correctly')

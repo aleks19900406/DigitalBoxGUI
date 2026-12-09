@@ -3,9 +3,11 @@ import ipaddress
 import os
 import shlex
 import subprocess
+import sys
 import traceback
+from contextlib import contextmanager
 from pathlib import Path
-from time import sleep, time
+from time import time
 from PyQt6 import QtGui
 from PyQt6.QtWidgets import QFrame, QInputDialog, QLabel, QMainWindow, QMessageBox, QPushButton
 from PyQt6.uic import loadUi
@@ -15,9 +17,11 @@ from PyQt6.QtCore import QDateTime, QSettings, QThreadPool, QTimer, QUrl
 from PyQt6.QtGui import QDesktopServices, QFont
 from DigitalBox.lib import select_model, select_model_LB, select_system
 from . import state
-from .paths import APPLICATION_ROOT, BOX_MARKS_PATH, DATA_SAVE, IMAGE_PATH_OTHER, OVEN_DEVICE_CONNECT_PATHS, QT_DESIGNER, SERVICES_DEFAULT_IP, SERVICES_PORT, update_command
+from .paths import APPLICATION_ROOT, BOX_MARKS_PATH, DATA_SAVE, EXECUTABLE_SUFFIX, IMAGE_PATH_OTHER, OVEN_DEVICE_CONNECT_PATHS, QT_DESIGNER, SERVICES_DEFAULT_IP, SERVICES_PORT, update_command, watcher_command
 from .styles import ButtonStyleOff2, ButtonStyleOn, ButtonStyleOn2, ButtonStyleWhite, MainScreenStyle, apply_theme, saved_theme
 from .workers import Worker
+from .responsive import responsive_sleep
+from .responsive import responsive_sleep as sleep  # a pause which does not freeze the window
 from .temperature_ramp import TemperatureRampDialog
 from .temperature_regulation import TemperatureRegulationDialog
 from .output_toggle import OutputToggleDialog
@@ -84,6 +88,7 @@ class MainWindow(ConnectionMixin, SavingMixin, DigitalControlsMixin, AnalogContr
         self.index_refreshing = 0
         self.digitalPotChange = 0
         self.digitalPotIndex = 0
+        self.box_busy = False  # a long operation on the box (husa model, pyro system) is running
         self.indexSaveData = 0
         self.indexButtonSave = 0
         self.repeatSaveData = 0
@@ -179,7 +184,12 @@ class MainWindow(ConnectionMixin, SavingMixin, DigitalControlsMixin, AnalogContr
         self.ButtonHusaModel.clicked.connect(self.buttonHusaModel)
         self.ButtonG800.clicked.connect(self.buttonG800)
         self.ButtonBIO24.clicked.connect(self.buttonBio24)
-        self.ButtonPyroSystem.clicked.connect(self.buttonPyroSystem)
+        self._watcher_process = None
+        self._watcher_log = None
+        self._watcher_timer = QTimer(self)
+        self._watcher_timer.setInterval(500)
+        self._watcher_timer.timeout.connect(self.check_watcher)
+        self.ButtonStatusAutoTests.clicked.connect(self.buttonStatusAutoTests)
         self.ButtonDacSet.clicked.connect(self.buttonDacSet)
         self.ButtonSetPot.clicked.connect(self.buttonSetPot)
         self.ButtonSetDac.clicked.connect(self.buttonSetDac)
@@ -356,8 +366,13 @@ class MainWindow(ConnectionMixin, SavingMixin, DigitalControlsMixin, AnalogContr
         """
         run in timer set Dac and Pot table
         """
-        self.createPotTable()
-        self.thread_check_input.start(self.createDacTable)
+        try:
+            self.createPotTable()
+            self.createDacTable()
+        except (ConnectionError, TimeoutError) as error:
+            print(f'box does not answer: {error}')
+        except Exception:
+            print(f'pot/dac table failed: {traceback.format_exc()}')
 
     def showTime(self):
         """
@@ -384,7 +399,7 @@ class MainWindow(ConnectionMixin, SavingMixin, DigitalControlsMixin, AnalogContr
         Main timer
         """
         
-        if self.digitalPotIndex == 0:
+        if self.digitalPotIndex == 0 and not self.box_busy:
           
             tbegin = time()
             try:
@@ -413,6 +428,9 @@ class MainWindow(ConnectionMixin, SavingMixin, DigitalControlsMixin, AnalogContr
                         state.MAIN_TIME_REFRESHING -= 100
                         self.digitalPotChange = 0
                 
+            # the box does not answer: the connection is closed by connection_lost (no traceback every tick)
+            except (ConnectionError, TimeoutError) as error:
+                print(f'box does not answer: {error}')
             # save value error to check_error.txt file
             except ValueError:
                 x = datetime.datetime.now()
@@ -640,20 +658,69 @@ class MainWindow(ConnectionMixin, SavingMixin, DigitalControlsMixin, AnalogContr
     def updateGui(self):
         """Check GitHub for updates and update application."""
         from .simple_update import check_github_updates
-        check_github_updates(self, current_version="5.4.0")
+        check_github_updates(self, current_version="5.5.3")
 
     def perform_github_update(self, update_info: dict):
         """Download and apply update from GitHub."""
-        from .simple_update import download_and_update
-        from pathlib import Path
-        import time
+        from .simple_update import DownloadUpdateThread
+        from PyQt6.QtWidgets import QProgressDialog
+        from PyQt6.QtCore import Qt
 
         download_url = update_info.get("download_url")
-        if not download_url:
+        installer_url = update_info.get("installer_url")
+        if not download_url and not installer_url:
             QMessageBox.warning(self, "Error", "No download URL found")
             return
 
-        # Close all windows
+        if not getattr(sys, "frozen", False):
+            QMessageBox.information(self, "Update", "Automatic update works only in the packaged application.")
+            return
+
+        if not download_url and QMessageBox.question(
+            self, "Installer update",
+            "This update uses an installer that may overwrite configuration files. "
+            "Back up your settings before continuing.\n\nContinue?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No,
+        ) != QMessageBox.StandardButton.Yes:
+            return
+
+        exe_path = Path(sys.executable)
+        self._update_progress = QProgressDialog("Downloading update...", None, 0, 0, self)
+        self._update_progress.setWindowModality(Qt.WindowModality.WindowModal)
+        self._update_progress.setWindowFlag(Qt.WindowType.WindowCloseButtonHint, False)
+        self._update_progress.setMinimumDuration(0)
+        self._update_progress.show()
+        self._update_download_thread = DownloadUpdateThread(download_url, installer_url, exe_path)
+        self._update_download_thread.progress.connect(self._github_update_progress)
+        self._update_download_thread.finished.connect(
+            lambda: self._github_update_finished(self._update_download_thread.success, bool(download_url), exe_path)
+        )
+        self._update_download_thread.start()
+
+    def _github_update_progress(self, downloaded, total):
+        if total:
+            self._update_progress.setRange(0, 100)
+            self._update_progress.setValue(min(99, downloaded * 100 // total))
+            self._update_progress.setLabelText(
+                f"Downloading update... {downloaded // (1024 * 1024)} / {total // (1024 * 1024)} MiB"
+            )
+
+    def _github_update_finished(self, success, portable, exe_path):
+        from .simple_update import schedule_update_restart
+
+        self._update_progress.close()
+        if not success:
+            QMessageBox.critical(self, "Update Failed", "Could not download update")
+            return
+
+        try:
+            installer = None if portable else exe_path.parent / ".update_installer.exe"
+            schedule_update_restart(exe_path, installer)
+        except Exception as error:
+            QMessageBox.critical(self, "Update Failed", f"Could not schedule the update restart:\n{error}")
+            return
+
         self.indexUpdate = 1
         state.mainWindow.close()
         state.HusaModelWindow.close()
@@ -665,23 +732,8 @@ class MainWindow(ConnectionMixin, SavingMixin, DigitalControlsMixin, AnalogContr
         state.RunAutoTest.close()
         state.deviceBio24.close()
 
-        # Download and update
-        exe_path = Path(sys.executable)
-        if download_and_update(download_url, exe_path):
-            # Wait for file to be ready before launching
-            time.sleep(2)
-
-            # Restart application with new exe
-            try:
-                subprocess.Popen([str(exe_path)])
-                time.sleep(1)
-            except Exception as e:
-                print(f"Failed to restart: {e}")
-            finally:
-                # Exit current process
-                sys.exit(0)
-        else:
-            QMessageBox.critical(self, "Update Failed", "Could not download update")
+        from PyQt6.QtWidgets import QApplication
+        QApplication.quit()
 
     def buttonG800(self):
         """
@@ -734,33 +786,70 @@ class MainWindow(ConnectionMixin, SavingMixin, DigitalControlsMixin, AnalogContr
         self.index_extras[0] +=1
         self.ButtonHusaModel.setStyleSheet(ButtonStyleOff2)
 
-    def buttonPyroSystem(self):
+    def buttonStatusAutoTests(self):
         """
-        - show screen pyro system if box is connected
-        - if box is not connected show massage error
+        start the camera watcher (src/watcher_rpi_camera.py) which shows the status of the auto tests
+        of all digital boxes; a second click closes it again
         """
-        if self.index_refreshing >= 1:
-            if (self.index_extras[1] % 2) == 0:
-                self.ButtonPyroSystem.setStyleSheet(ButtonStyleOn2)
-                state.PyroSetSystem.show()
-            else: 
-                self.ButtonPyroSystem.setStyleSheet(ButtonStyleOff2)
-                state.PyroSetSystem.close()
-        else:
-            self.warningMessageAddFunction.setStyleSheet("color: red")
-            self.warningMessageAddFunction.setText("!!! CONNECT DIGITAL BOX !!!") 
-            self.ButtonPyroSystem.setStyleSheet(ButtonStyleOff2)
-            
-        self.index_extras[1] +=1
-        if self.index_extras[1] >=2:
-            self.index_extras[1] =0
+        process = self._watcher_process
+        if process is not None and process.poll() is None:
+            if os.name == "nt":
+                # also ends the watchers it started itself
+                subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)],
+                               capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            else:
+                process.terminate()
+            self._watcher_process = None
+            self._watcher_timer.stop()
+            self.ButtonStatusAutoTests.setStyleSheet(ButtonStyleOff2)
+            return
+        launch = watcher_command()
+        if launch is None:
+            QMessageBox.warning(
+                self, "STATUS AUTO TESTS",
+                f"watcher_rpi_camera.py (in {APPLICATION_ROOT.parent / 'src'}) ni najden in tudi watcher_rpi_camera"
+                f"{EXECUTABLE_SUFFIX} ni poleg aplikacije.\n\nPython za zagon skripte: nastavi WATCHER_PYTHON ali ga dodaj v PATH.",
+            )
+            return
+        command, cwd, _what = launch
+        log_dir = APPLICATION_ROOT / "logs"
+        try:
+            log_dir.mkdir(parents=True, exist_ok=True)
+            self._watcher_log = log_dir / "watcher.log"
+            with open(self._watcher_log, "ab") as log:
+                log.write(f"\n--- {datetime.datetime.now():%Y-%m-%d %H:%M:%S} {' '.join(command)}\n".encode("utf-8", "replace"))
+                log.flush()
+                self._watcher_process = subprocess.Popen(
+                    command, cwd=cwd, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL
+                )
+        except OSError as error:
+            QMessageBox.warning(self, "STATUS AUTO TESTS", f"Watcher ni bilo mogoce zagnati.\n\n{error}")
+            return
+        self.ButtonStatusAutoTests.setStyleSheet(ButtonStyleOn2)
+        self._watcher_timer.start()
+
+    def check_watcher(self):
+        process = self._watcher_process
+        if process is None or process.poll() is None:
+            return
+        self._watcher_timer.stop()
+        self._watcher_process = None
+        self.ButtonStatusAutoTests.setStyleSheet(ButtonStyleOff2)
+        if process.returncode:
+            try:
+                tail = self._watcher_log.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-8:]
+            except (OSError, AttributeError):
+                tail = []
+            QMessageBox.warning(
+                self, "STATUS AUTO TESTS",
+                f"Watcher se je ustavil (koda {process.returncode}).\n\n" + "\n".join(tail),
+            )
 
     def closePyroScreen(self):
         """
         close pyro screen
         """
         self.index_extras[1] +=1
-        self.ButtonPyroSystem.setStyleSheet(ButtonStyleOff2)
 
     def buttonDacSet(self):
         """
@@ -789,17 +878,16 @@ class MainWindow(ConnectionMixin, SavingMixin, DigitalControlsMixin, AnalogContr
         """
         avto set PB and LB model
         """
-        self.digitalPotIndex = 1
-        sleep(1)
-        model_PB,model_LB=select_model(self,model_set)
-        sleep(0.2)
-        self.box.main = 0
-        self.index_on_off = 0
-        sleep(3)
-        self.box.main = 1
-        self.index_on_off = 1
-        sleep(1)
-        self.digitalPotIndex = 0
+        with self._box_operation('HUSA MODEL'):
+            sleep(1)
+            model_PB,model_LB=select_model(self,model_set)
+            sleep(0.2)
+            self.box.main = 0
+            self.index_on_off = 0
+            sleep(3)
+            self.box.main = 1
+            self.index_on_off = 1
+            sleep(1)
         return model_PB,model_LB
 
     def husaSetLBModule(self,LB_model_set):
@@ -807,27 +895,48 @@ class MainWindow(ConnectionMixin, SavingMixin, DigitalControlsMixin, AnalogContr
         set LB model
         
         """
-        self.digitalPotIndex = 1
-        sleep(1)
-        select_model_LB(self,LB_model_set)
-        sleep(0.2)
-        self.box.main = 0
-        self.index_on_off = 0
-        sleep(3)
-        self.box.main = 1
-        self.index_on_off = 1
-        sleep(1)
-        self.digitalPotIndex = 0
+        with self._box_operation('HUSA LB MODEL'):
+            sleep(1)
+            select_model_LB(self,LB_model_set)
+            sleep(0.2)
+            self.box.main = 0
+            self.index_on_off = 0
+            sleep(3)
+            self.box.main = 1
+            self.index_on_off = 1
+            sleep(1)
 
     def pyroSetSystem(self,system):
         """
         select system with digital output
         """
-        self.digitalPotIndex = 1
-        sleep(1)
-        select_system(self,system)
-        sleep(1)
-        self.digitalPotIndex = 0
+        with self._box_operation('PYRO SYSTEM'):
+            sleep(1)
+            select_system(self,system)
+            sleep(1)
+
+    @contextmanager
+    def _box_operation(self, name):
+        """
+        A long operation on the box (the main timer is paused while it runs).
+        The pause is always released, also when the box fails halfway; the pauses are
+        interruptible, so the window stays alive and the connection check keeps running.
+        """
+        if self.box is None or self.index_refreshing < 1:
+            self.warningMessageAddFunction.setStyleSheet("color: red")
+            self.warningMessageAddFunction.setText("!!! CONNECT DIGITAL BOX !!!")
+            raise ConnectionError('box is not connected')
+        if self.box_busy:
+            raise ConnectionError(f'{name}: another operation is still running')
+        self.box_busy = True
+        try:
+            yield
+        except Exception as error:
+            self.warningMessageAddFunction.setStyleSheet("color: red")
+            self.warningMessageAddFunction.setText(f"!!! {name} FAILED: {error} !!!")
+            raise
+        finally:
+            self.box_busy = False
 
     def buttonSetPot(self):
         """
@@ -868,7 +977,8 @@ class MainWindow(ConnectionMixin, SavingMixin, DigitalControlsMixin, AnalogContr
         self.index_extras[3] +=1
         self.ButtonSetPot.setStyleSheet(ButtonStyleOff2)
         self.ReadSetPotDac.stop()
-        self.DIGITAL_BOX_MAIN.start()
+        if self.index_refreshing >= 1:  # the box can be lost while the table is open
+            self.DIGITAL_BOX_MAIN.start()
         self.labelTableOpenError.setVisible(False)
 
     def buttonSetDac(self):
@@ -911,7 +1021,8 @@ class MainWindow(ConnectionMixin, SavingMixin, DigitalControlsMixin, AnalogContr
         self.index_extras[4] +=1
         self.ButtonSetDac.setStyleSheet(ButtonStyleOff2)
         self.ReadSetPotDac.stop()
-        self.DIGITAL_BOX_MAIN.start()
+        if self.index_refreshing >= 1:  # the box can be lost while the table is open
+            self.DIGITAL_BOX_MAIN.start()
         self.labelTableOpenError.setVisible(False)
 
     def buttonAutomation(self):
@@ -929,7 +1040,7 @@ class MainWindow(ConnectionMixin, SavingMixin, DigitalControlsMixin, AnalogContr
             self.barOpenAutoTest.setVisible(True)
             for number in range(0,100,5):
                 self.barOpenAutoTest.setValue(number)
-                sleep(0.2)
+                responsive_sleep(0.2)
             self.barOpenAutoTest.setVisible(False)
             self.ButtonAutomation.setStyleSheet(ButtonStyleOn2)
         else:

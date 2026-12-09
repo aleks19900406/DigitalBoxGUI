@@ -56,7 +56,8 @@ VARIANTS = {
 }
 VERZIJA_ESP = "3.40"
 VERZIJA_RPI = "3.20"
-DIGITAL_BOX_VERSION = ''
+# 5.5.1 is the first version where the Update button works; 5.5.0 and older cannot update through it
+DIGITAL_BOX_VERSION = 'V5.5.3'
 MAIN_TIME_REFRESHING = 500
 MAX_TIME_REFRESHING = 1000
 SPACE = '\n'

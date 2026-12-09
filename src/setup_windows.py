@@ -195,7 +195,7 @@ class Bio21PyroSetSystem(QMainWindow):
         make_scalable(self, 425, 360)
         self.setStyleSheet(MainScreenStyle)
         ########################## ALL SYSTEM BUTTON CONNECTION #############################
-        self.SYSTEM0.clicked.connect(self.setSystemPyro)
+        self.SYSTEM0.clicked.connect(self.set_system0)
         self.SYSTEM1.clicked.connect(self.set_system1)
         self.SYSTEM2.clicked.connect(self.set_system2)
         self.SYSTEM3.clicked.connect(self.set_system3)
@@ -322,7 +322,3 @@ class Bio21PyroSetSystem(QMainWindow):
             getattr(self, f'SYSTEM{index}').setStyleSheet(ButtonStyleOff2)
         self.SYSTEM12.setStyleSheet(ButtonStyleOn2)
         state.mainWindow.pyroSetSystem('PYRO')
-    
-    def setSystemPyro(self):
-        systemPyro = self.set_system0()
-        state.mainWindow.pyroSetSystem(systemPyro)
