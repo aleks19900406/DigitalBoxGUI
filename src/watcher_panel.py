@@ -18,7 +18,8 @@ from PyQt6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QMessageBox, QProgress
                              QVBoxLayout, QWidget)
 
 PANEL_WIDTH = 380  # the panel stands right of the digital box (in the free space of a wide screen)
-IMAGE_MIN_HEIGHT = 44  # below this the panel scrolls instead of shrinking the pictures further
+IMAGE_MIN_HEIGHT = 1  # the pictures shrink with the number of cameras, so all of them are always visible
+COMPACT_TILE_HEIGHT = 135  # a tile lower than this is drawn in the compact way (see CameraTile.set_compact)
 TILE_MIN_WIDTH = 170
 FRAME_SIZE = (640, 240)  # size (w, h) the pictures are prepared in; they are scaled to the tile
 POLL_MS = 100
@@ -118,6 +119,13 @@ class CameraTile(QFrame):
         if event.button() == Qt.MouseButton.LeftButton:
             self.clicked.emit()
         super().mousePressEvent(event)
+
+    def set_compact(self, compact):
+        """With many cameras every tile is lower: the progress text is one line and the margins are smaller."""
+        self.detail.setFixedHeight(16 if compact else 32)
+        self.detail.setWordWrap(not compact)
+        self.layout().setContentsMargins(4, 2 if compact else 3, 4, 2 if compact else 3)
+        self.layout().setSpacing(1 if compact else 2)
 
     def show_frame(self, picture, label, ok, progress_text, pct, view=None):
         self.image.set_image(to_image(picture))
@@ -231,8 +239,10 @@ class WatcherPanel(QFrame):
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setWidget(container)
         outer.addWidget(scroll, 1)
+        self._scroll = scroll
         self._timer = QTimer(self)
         self._timer.setInterval(POLL_MS)
         self._timer.timeout.connect(self._poll)
@@ -240,6 +250,18 @@ class WatcherPanel(QFrame):
 
     def is_running(self):
         return self._session is not None
+
+    def arrange_tiles(self):
+        """All cameras are visible: the more cameras, the lower each tile (compact when it gets small)."""
+        if not self._tiles:
+            return
+        per_tile = self._scroll.viewport().height() / len(self._tiles) - self._row.spacing()
+        for tile in self._tiles.values():
+            tile.set_compact(per_tile < COMPACT_TILE_HEIGHT)
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        self.arrange_tiles()
 
     def start(self):
         """Search for the cameras and show them; ImportError when the watcher modules are not available."""
@@ -380,6 +402,7 @@ class WatcherPanel(QFrame):
             tile.clicked.connect(lambda ip=event[1]: self.open_camera(ip))
             self._tiles[event[1]] = tile
             self._row.insertWidget(self._row.count() - 1, tile, 1)  # equal height: all cameras are visible
+            self.arrange_tiles()
         elif kind == "progress":
             self.status.setText(f"Scanned {event[1]}/{event[2]} addresses | {len(self._tiles)} cameras")
         elif kind == "done":
