@@ -12,6 +12,9 @@ from .styles import ACCENT, arrow_image, slider_style
 # BOX_GUI_COMPACT=1 / 0 forces the compact / the full layout, otherwise the compact one is used on Linux
 # when the screen is smaller than the full form
 ENVIRONMENT_VARIABLE = "BOX_GUI_COMPACT"
+# screens smaller than this (available area) get the compact layout on Linux
+COMPACT_MAX_WIDTH = 1280
+COMPACT_MAX_HEIGHT = 700
 POT_SLIDER_HEIGHT = 340
 POT_SLIDER_WIDTH = 88
 # a thicker groove and a large handle that is easy to grab with a finger (the colors come from the theme)
@@ -97,7 +100,6 @@ POSITIONS = {
 
 
 def compact_layout_wanted():
-    from .layout_mode import FULL_WINDOW_HEIGHT, FULL_WINDOW_WIDTH  # layout_mode imports this module
     forced = os.environ.get(ENVIRONMENT_VARIABLE)
     if forced is not None:
         return forced.strip().lower() in ("1", "true", "yes", "on")
@@ -106,8 +108,10 @@ def compact_layout_wanted():
     screen = QGuiApplication.primaryScreen()
     if screen is None:
         return False
+    # only a really small display (e.g. the touch screen of a Raspberry Pi) gets the reduced layout: the full form
+    # is scaled to any larger screen, also when it is lower than the form
     area = screen.availableGeometry()
-    return area.width() < FULL_WINDOW_WIDTH or area.height() < FULL_WINDOW_HEIGHT
+    return area.width() < COMPACT_MAX_WIDTH or area.height() < COMPACT_MAX_HEIGHT
 
 
 def shrink_pots(window):
