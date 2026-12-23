@@ -22,7 +22,7 @@ class BuildConfig:
 
     APP_NAME = "BOX_GUI"   # installer name, install folder, registry key, program file
     EXE_NAME = APP_NAME
-    APP_VERSION = "5.5.3"
+    APP_VERSION = "5.6.0"
 
     PROJECT_ROOT = Path(__file__).resolve().parent
     ICON_FILE = PROJECT_ROOT / "data" / "images" / "other" / "elektronic.ico"
@@ -41,9 +41,6 @@ class BuildConfig:
     # Individual files to include in bundle
     DATA_FILES = [
         ("configuration.json", "."),
-        # the camera watcher runs as a script (with the system Python), so it has to be inside the exe too
-        ("src/watcher_rpi_camera.py", "src"),
-        ("src/watcher_gui.py", "src"),
         ("file.ini", ".") if (PROJECT_ROOT / "file.ini").exists() else None,
         ("local_settings.json", ".") if (PROJECT_ROOT / "local_settings.json").exists() else None,
     ]
@@ -89,13 +86,22 @@ def create_spec_file():
         all_datas = datas_files
 
     spec_content = f'''# -*- mode: python ; coding: utf-8 -*-
+from PyInstaller.utils.hooks import collect_data_files
+
+# The Qt plugins (the "windows" platform plugin, styles, image formats ...) are added by hand: the PyInstaller hook
+# of PyQt6 finds them by importing Qt, which silently finds nothing in some conda environments, and the exe then
+# stops with "no Qt platform plugin could be initialized".
+qt_plugins = []
+for plugin in ("platforms", "styles", "imageformats", "iconengines", "tls", "generic", "networkinformation"):
+    qt_plugins += collect_data_files("PyQt6", subdir="Qt6/plugins/" + plugin)
+
 a = Analysis(
     [r'{BuildConfig.PROJECT_ROOT / "src" / "main.py"}'],
     pathex=[r'{BuildConfig.PROJECT_ROOT}'],
     binaries=[],
     datas=[
 {all_datas}
-    ],
+    ] + qt_plugins,
     hiddenimports={BuildConfig.HIDDEN_IMPORTS!r},
     hookspath=[],
     hooksconfig={{}},
@@ -219,7 +225,12 @@ def build_portable_exe():
     ]
 
     print(f"Running PyInstaller...\n")
-    result = subprocess.run(cmd, cwd=BuildConfig.PROJECT_ROOT)
+    build_env = os.environ.copy()
+    conda_library_bin = Path(sys.prefix) / "Library" / "bin"
+    if conda_library_bin.is_dir():
+        build_env["PATH"] = str(conda_library_bin) + os.pathsep + build_env.get("PATH", "")
+
+    result = subprocess.run(cmd, cwd=BuildConfig.PROJECT_ROOT, env=build_env)
 
     if result.returncode != 0:
         print("\n✗ PyInstaller failed!")

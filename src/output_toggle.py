@@ -2,7 +2,8 @@ from time import monotonic
 from PyQt6.QtCore import QTimer, pyqtSignal
 from PyQt6.QtWidgets import (QComboBox, QDialog, QDoubleSpinBox, QFormLayout, QHBoxLayout, QLabel, QPushButton,
                              QVBoxLayout)
-from .styles import ButtonStyleOff2, ButtonStyleOn2
+from .modern_ui import polish_dialog
+from .styles import set_role
 from .compact_layout import compact_layout_wanted, enlarge_dialog
 
 ON_OFF_BUTTON = -1   # item data of the main ON/OFF button in the list
@@ -39,8 +40,6 @@ class OutputToggleDialog(QDialog):
         self.status = QLabel('')
         self.startButton = QPushButton('START')
         self.stopButton = QPushButton('STOP')
-        self.startButton.setStyleSheet(ButtonStyleOff2)
-        self.stopButton.setStyleSheet(ButtonStyleOff2)
         self.stopButton.setEnabled(False)
 
         form = QFormLayout()
@@ -60,6 +59,8 @@ class OutputToggleDialog(QDialog):
         self.timer.timeout.connect(self.tick)
         self.startButton.clicked.connect(self.start)
         self.stopButton.clicked.connect(lambda: self.stop())
+        polish_dialog(self, 'Toggle output', 'Switches the selected output on and off again and again until it is '
+                                             'stopped.')
         if compact_layout_wanted():
             enlarge_dialog(self)
 
@@ -102,7 +103,7 @@ class OutputToggleDialog(QDialog):
             widget.setEnabled(not running)
         self.startButton.setEnabled(not running)
         self.stopButton.setEnabled(running)
-        self.startButton.setStyleSheet(ButtonStyleOn2 if running else ButtonStyleOff2)
+        set_role(self.startButton, 'running' if running else 'primary')
         self.runningChanged.emit(running)
 
     def start(self):

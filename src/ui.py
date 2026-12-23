@@ -9,16 +9,18 @@ from contextlib import contextmanager
 from pathlib import Path
 from time import time
 from PyQt6 import QtGui
-from PyQt6.QtWidgets import QFrame, QInputDialog, QLabel, QMainWindow, QMessageBox, QPushButton
+from PyQt6.QtWidgets import QFrame, QHBoxLayout, QInputDialog, QLabel, QMainWindow, QMessageBox, QPushButton, QSizePolicy, QVBoxLayout, QWidget
 from PyQt6.uic import loadUi
-from PyQt6.QtCore import QThread, pyqtSignal
+from PyQt6.QtCore import QThread, QSize, Qt, pyqtSignal
 from PyQt6.QtWidgets import QMessageBox
-from PyQt6.QtCore import QDateTime, QSettings, QThreadPool, QTimer, QUrl
+from PyQt6.QtCore import QDateTime, QLocale, QSettings, QThreadPool, QTimer, QUrl
 from PyQt6.QtGui import QDesktopServices, QFont
 from DigitalBox.lib import select_model, select_model_LB, select_system
-from . import state
-from .paths import APPLICATION_ROOT, BOX_MARKS_PATH, DATA_SAVE, EXECUTABLE_SUFFIX, IMAGE_PATH_OTHER, OVEN_DEVICE_CONNECT_PATHS, QT_DESIGNER, SERVICES_DEFAULT_IP, SERVICES_PORT, update_command, watcher_command
-from .styles import ButtonStyleOff2, ButtonStyleOn, ButtonStyleOn2, ButtonStyleWhite, MainScreenStyle, apply_theme, saved_theme
+from . import icons, state
+from .paths import BOX_MARKS_PATH, DATA_SAVE, OVEN_DEVICE_CONNECT_PATHS, QT_DESIGNER, SERVICES_DEFAULT_IP, SERVICES_PORT, update_command
+from .watcher_panel import WatcherPanel
+from .switch_painter import IndicatorPainter, SwitchPainter
+from .styles import ButtonStyleOff2, ButtonStyleOn, ButtonStyleOn2, ButtonStyleWhite, MainScreenStyle, apply_theme, apply_titlebar, flatten_displays, saved_theme
 from .workers import Worker
 from .responsive import responsive_sleep
 from .responsive import responsive_sleep as sleep  # a pause which does not freeze the window
@@ -39,6 +41,8 @@ from .layout_editor import LayoutEditMixin
 from .scaling import fit_window_to_screen
 from .heater_systems import load_heater_systems
 
+TOP_BAR_HEIGHT = 48  # box version (left) and clock (right), in the corners of the window
+
 
 class MainWindow(ConnectionMixin, SavingMixin, DigitalControlsMixin, AnalogControlsMixin, SessionMixin, LayoutModeMixin, LayoutEditMixin, QMainWindow):
     saveFinished = pyqtSignal(str)   # emitted from the save thread, handled in the GUI thread
@@ -48,6 +52,7 @@ class MainWindow(ConnectionMixin, SavingMixin, DigitalControlsMixin, AnalogContr
         self.saveFinished.connect(self.onSaveFinished)
         Window1 = QT_DESIGNER / 'Main_screen.ui'
         loadUi(str(Window1),self)
+        flatten_displays(self)
         f = open("check_error.txt", "w")
         f.write("")
         f.close()
@@ -107,12 +112,15 @@ class MainWindow(ConnectionMixin, SavingMixin, DigitalControlsMixin, AnalogContr
         self.setGeometry(150, 40, 1530, 1050)
         self.enable_screen_scaling()
         fit_window_to_screen(self, FULL_WINDOW_WIDTH, FULL_WINDOW_HEIGHT, 150, 40)
+        self.setup_watcher_panel()
         #self.setSizeIncrement(1920, 1080)
         # bigger digital input/output buttons so longer box marks are not cut off
+        self.indicator_painter = IndicatorPainter(self)
         for index in range(32):
             button = getattr(self, f'INPUT_{index}')
             column = (button.x() - 20) // 70
             button.setGeometry(15 + column * 76, button.y() - 2, 70, 36)
+            button.installEventFilter(self.indicator_painter)
         for index in range(16):
             button = getattr(self, f'OUT{index}')
             column = (button.x() - 660) // 90
@@ -129,7 +137,6 @@ class MainWindow(ConnectionMixin, SavingMixin, DigitalControlsMixin, AnalogContr
         self.setup_temperature_ramp()
         self.on_off.clicked.connect(self.button_OnOff)
         self.RefreshingConnection.clicked.connect(self.BoxRefreshing)
-        self.RefreshingConnection.setStyleSheet(ButtonStyleOff2)
         self.SetPwmBar1.valueChanged.connect(self.SetFrequencyBar1)
         self.SetPwmBar2.valueChanged.connect(self.SetFrequencyBar2)
         ################## ERROR MESSAGE #########################################
@@ -184,11 +191,6 @@ class MainWindow(ConnectionMixin, SavingMixin, DigitalControlsMixin, AnalogContr
         self.ButtonHusaModel.clicked.connect(self.buttonHusaModel)
         self.ButtonG800.clicked.connect(self.buttonG800)
         self.ButtonBIO24.clicked.connect(self.buttonBio24)
-        self._watcher_process = None
-        self._watcher_log = None
-        self._watcher_timer = QTimer(self)
-        self._watcher_timer.setInterval(500)
-        self._watcher_timer.timeout.connect(self.check_watcher)
         self.ButtonStatusAutoTests.clicked.connect(self.buttonStatusAutoTests)
         self.ButtonDacSet.clicked.connect(self.buttonDacSet)
         self.ButtonSetPot.clicked.connect(self.buttonSetPot)
@@ -222,7 +224,6 @@ class MainWindow(ConnectionMixin, SavingMixin, DigitalControlsMixin, AnalogContr
         self.ExcelFile.setStyleSheet(ButtonStyleWhite)
         self.startStopSaving.clicked.connect(self.startStopSave)
         self.startStopSaving.setEnabled(False)
-        self.startStopSaving.setStyleSheet(ButtonStyleOff2)
         self.backupSave.setVisible(False)
         self.backupSave.setStyleSheet("color: red")
         ################### TIMER ################################################
@@ -252,34 +253,26 @@ class MainWindow(ConnectionMixin, SavingMixin, DigitalControlsMixin, AnalogContr
         self.saveDataThread = QThreadPool()
         self.connectAnimation = QThreadPool()
         ###########################################################################
-        self.date_and_time.setText("")
         self.savingBar.setVisible(False)
         ############################## BUTTON ICON ###############################
-        self.on_off.setStyleSheet(ButtonStyleOff2)
-        
-        self.iconSwitchOff = QtGui.QIcon()
-        self.iconSwitchOff.addPixmap(QtGui.QPixmap(os.path.abspath(f'{IMAGE_PATH_OTHER}/switchOff.png')))
-    
-        self.iconSwitchOn = QtGui.QIcon()
-        self.iconSwitchOn.addPixmap(QtGui.QPixmap(os.path.abspath(f'{IMAGE_PATH_OTHER}/switchOn.png')))
-        
-        self.iconOff = QtGui.QIcon()
-        self.iconOff.addPixmap(QtGui.QPixmap(os.path.abspath(f'{IMAGE_PATH_OTHER}/offButton.png')))
+        self.set_save_icon("off")
+        self.iconSwitchOff = icons.switch_icon(False)
+        self.iconSwitchOn = icons.switch_icon(True)
+        self.iconOff = icons.power_icon(False)
+        self.iconOn = icons.power_icon(True)
         self.on_off.setIcon(self.iconOff)
-        self.iconOn = QtGui.QIcon()
-        self.iconOn.addPixmap(QtGui.QPixmap(os.path.abspath(f'{IMAGE_PATH_OTHER}/OnButton.png')))
-        
-        self.iconRefresh = QtGui.QIcon()
-        self.iconRefresh.addPixmap(QtGui.QPixmap(os.path.abspath(f'{IMAGE_PATH_OTHER}/ButtonRefresh.png')))
-        self.RefreshingConnection.setIcon(self.iconRefresh)
-        
-        self.iconSaveData = QtGui.QIcon()
-        self.iconSaveData.addPixmap(QtGui.QPixmap(os.path.abspath(f'{IMAGE_PATH_OTHER}/SaveOn.png')))
-        self.startStopSaving.setIcon(self.iconSaveData)
-        
-        self.iconUpdate = QtGui.QIcon()
-        self.iconUpdate.addPixmap(QtGui.QPixmap(os.path.abspath(f'{IMAGE_PATH_OTHER}/update.png')))
-        self.update_gui.setIcon(self.iconUpdate)
+        self.RefreshingConnection.setIcon(icons.refresh_icon())
+        self.update_gui.setIcon(icons.update_icon())
+        for button in (self.on_off, self.RefreshingConnection, self.startStopSaving):
+            button.setIconSize(QSize(46, 46))
+        self.on_off.setToolTip("Box ON / OFF")
+        self.switch_painter = SwitchPainter(self)
+        for index in range(16):
+            button = getattr(self, f'OUT{index}')
+            button.setIconSize(QSize(26, 13))
+            button.setIcon(self.iconSwitchOff)
+            button.setStyleSheet(ButtonStyleOff2)
+            button.installEventFilter(self.switch_painter)
         self.scan_thread = None
         self.scanner = None
         self.worker = Worker()
@@ -345,6 +338,7 @@ class MainWindow(ConnectionMixin, SavingMixin, DigitalControlsMixin, AnalogContr
                     with open("ALL_ERROR.txt", "a") as f1:
                         for line in f:
                             f1.write(line)
+                self.watcher_panel.stop()
                 event.accept()
                 state.mainWindow.close()
                 state.HusaModelWindow.close()
@@ -374,22 +368,17 @@ class MainWindow(ConnectionMixin, SavingMixin, DigitalControlsMixin, AnalogContr
         except Exception:
             print(f'pot/dac table failed: {traceback.format_exc()}')
 
+    def set_save_icon(self, state):
+        """Icon of the SAVE button: 'off' (not saving), 'on' / 'alt' (saving; the two blink)."""
+        icons.set_save_icon(self.startStopSaving, state)
+
     def showTime(self):
         """
-        Show data/time on widget
+        Blink of the SAVE icon (called every second while a box is connected); the saved rows use self.time
         """
         self.time=QDateTime.currentDateTime()
-        self.timeDisplay=self.time.toString('dd-MM-yyyy hh:mm:ss dddd')
-        self.date_and_time.setText(self.timeDisplay)
         if  self.indexButtonSave == 1:
-            if(self.index_extras[5] % 2) == 0:
-                self.iconSaveData.addPixmap(QtGui.QPixmap(os.path.abspath(f'{IMAGE_PATH_OTHER}/SaveOn.png')))
-                self.startStopSaving.setIcon(self.iconSaveData)
-                #self.startStopSaving.setStyleSheet(ButtonStyleOn2)
-            else:
-                self.iconSaveData.addPixmap(QtGui.QPixmap(os.path.abspath(f'{IMAGE_PATH_OTHER}/SaveOn1.png')))
-                self.startStopSaving.setIcon(self.iconSaveData)
-                #self.startStopSaving.setStyleSheet(ButtonStyleOff2)
+            self.set_save_icon("on" if (self.index_extras[5] % 2) == 0 else "alt")
         self.index_extras[5] += 1
         if self.index_extras[5] >=2:
             self.index_extras[5] =0
@@ -540,9 +529,17 @@ class MainWindow(ConnectionMixin, SavingMixin, DigitalControlsMixin, AnalogContr
     def toggle_theme(self):
         apply_theme("light" if saved_theme() == "dark" else "dark")
         self.update_theme_button()
+        apply_titlebar(self)
+
+    def showEvent(self, event):
+        super().showEvent(event)
+        apply_titlebar(self)
 
     def update_theme_button(self):
-        self.themeButton.setText("Light theme" if saved_theme() == "dark" else "Dark theme")
+        dark = saved_theme() == "dark"
+        self.themeButton.setText("Light theme" if dark else "Dark theme")
+        self.themeButton.setIcon(icons.theme_icon(dark))
+        self.themeButton.setIconSize(QSize(16, 16))
 
     def boxMarks(self,BOXMARKS):
         """
@@ -658,22 +655,22 @@ class MainWindow(ConnectionMixin, SavingMixin, DigitalControlsMixin, AnalogContr
     def updateGui(self):
         """Check GitHub for updates and update application."""
         from .simple_update import check_github_updates
-        check_github_updates(self, current_version="5.5.3")
+        check_github_updates(self, current_version="5.6.0")
 
     def perform_github_update(self, update_info: dict):
-        """Download and apply update from GitHub."""
+        """Download and apply update from GitHub (packaged exe), or git pull (source installation, e.g. Linux)."""
         from .simple_update import DownloadUpdateThread
         from PyQt6.QtWidgets import QProgressDialog
         from PyQt6.QtCore import Qt
+
+        if not getattr(sys, "frozen", False):
+            self.perform_source_update(update_info)
+            return
 
         download_url = update_info.get("download_url")
         installer_url = update_info.get("installer_url")
         if not download_url and not installer_url:
             QMessageBox.warning(self, "Error", "No download URL found")
-            return
-
-        if not getattr(sys, "frozen", False):
-            QMessageBox.information(self, "Update", "Automatic update works only in the packaged application.")
             return
 
         if not download_url and QMessageBox.question(
@@ -697,6 +694,52 @@ class MainWindow(ConnectionMixin, SavingMixin, DigitalControlsMixin, AnalogContr
             lambda: self._github_update_finished(self._update_download_thread.success, bool(download_url), exe_path)
         )
         self._update_download_thread.start()
+
+    def perform_source_update(self, update_info: dict):
+        """Source installation (Linux / Raspberry Pi, or Python on Windows): git pull and restart."""
+        from .simple_update import GitUpdateThread
+        from PyQt6.QtWidgets import QProgressDialog
+        from .paths import PROJECT_ROOT
+
+        if QMessageBox.question(
+            self, "Update",
+            "This is the source installation (not the packaged exe), so the update is done with 'git pull' in\n"
+            f"{PROJECT_ROOT}\n\nYour settings and measurements are not touched. If Python packages changed, "
+            "run 'pip install -r requirements.txt' afterwards.\n\nUpdate now?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        self._update_progress = QProgressDialog("Updating (git pull)...", None, 0, 0, self)
+        self._update_progress.setWindowModality(Qt.WindowModality.WindowModal)
+        self._update_progress.setMinimumDuration(0)
+        self._update_progress.show()
+        self._update_download_thread = GitUpdateThread(PROJECT_ROOT)
+        self._update_download_thread.finished.connect(self._source_update_finished)
+        self._update_download_thread.start()
+
+    def _source_update_finished(self):
+        from .simple_update import restart_source_application
+        from .paths import PROJECT_ROOT
+
+        thread = self._update_download_thread
+        self._update_progress.close()
+        if not thread.success:
+            QMessageBox.critical(self, "Update Failed", thread.message)
+            return
+        if QMessageBox.question(
+            self, "Update installed", f"{thread.message}\n\nRestart the application now?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        try:
+            restart_source_application(PROJECT_ROOT)
+        except OSError as error:
+            QMessageBox.critical(self, "Update", f"Updated, but the restart failed:\n{error}\nStart it manually.")
+            return
+        self.indexUpdate = 1
+        state.mainWindow.close()
+        from PyQt6.QtWidgets import QApplication
+        QApplication.quit()
 
     def _github_update_progress(self, downloaded, total):
         if total:
@@ -788,62 +831,97 @@ class MainWindow(ConnectionMixin, SavingMixin, DigitalControlsMixin, AnalogContr
 
     def buttonStatusAutoTests(self):
         """
-        start the camera watcher (src/watcher_rpi_camera.py) which shows the status of the auto tests
-        of all digital boxes; a second click closes it again
+        show the status of the auto tests of all digital boxes (camera watcher) in a panel above the
+        digital box; a second click hides it again
         """
-        process = self._watcher_process
-        if process is not None and process.poll() is None:
-            if os.name == "nt":
-                # also ends the watchers it started itself
-                subprocess.run(["taskkill", "/F", "/T", "/PID", str(process.pid)],
-                               capture_output=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-            else:
-                process.terminate()
-            self._watcher_process = None
-            self._watcher_timer.stop()
-            self.ButtonStatusAutoTests.setStyleSheet(ButtonStyleOff2)
+        if self.watcher_panel.is_running():
+            self.hide_watcher_panel()
             return
-        launch = watcher_command()
-        if launch is None:
-            QMessageBox.warning(
-                self, "STATUS AUTO TESTS",
-                f"watcher_rpi_camera.py (in {APPLICATION_ROOT.parent / 'src'}) ni najden in tudi watcher_rpi_camera"
-                f"{EXECUTABLE_SUFFIX} ni poleg aplikacije.\n\nPython za zagon skripte: nastavi WATCHER_PYTHON ali ga dodaj v PATH.",
-            )
-            return
-        command, cwd, _what = launch
-        log_dir = APPLICATION_ROOT / "logs"
         try:
-            log_dir.mkdir(parents=True, exist_ok=True)
-            self._watcher_log = log_dir / "watcher.log"
-            with open(self._watcher_log, "ab") as log:
-                log.write(f"\n--- {datetime.datetime.now():%Y-%m-%d %H:%M:%S} {' '.join(command)}\n".encode("utf-8", "replace"))
-                log.flush()
-                self._watcher_process = subprocess.Popen(
-                    command, cwd=cwd, stdout=log, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL
-                )
-        except OSError as error:
+            self.watcher_panel.start()
+        except Exception as error:  # e.g. OpenCV is not installed
             QMessageBox.warning(self, "STATUS AUTO TESTS", f"Watcher ni bilo mogoce zagnati.\n\n{error}")
             return
         self.ButtonStatusAutoTests.setStyleSheet(ButtonStyleOn2)
-        self._watcher_timer.start()
+        self._resize_for_watcher_panel(self.watcher_panel.height(), show=True)
 
-    def check_watcher(self):
-        process = self._watcher_process
-        if process is None or process.poll() is None:
-            return
-        self._watcher_timer.stop()
-        self._watcher_process = None
+    def hide_watcher_panel(self):
+        self.watcher_panel.stop()
         self.ButtonStatusAutoTests.setStyleSheet(ButtonStyleOff2)
-        if process.returncode:
-            try:
-                tail = self._watcher_log.read_text(encoding="utf-8", errors="replace").strip().splitlines()[-8:]
-            except (OSError, AttributeError):
-                tail = []
-            QMessageBox.warning(
-                self, "STATUS AUTO TESTS",
-                f"Watcher se je ustavil (koda {process.returncode}).\n\n" + "\n".join(tail),
-            )
+        self._resize_for_watcher_panel(-self.watcher_panel.height(), show=False)
+
+    def setup_watcher_panel(self):
+        """The top bar (box version left, clock right) and the watcher panel sit above the (scaled) digital box
+        in the central area of the window, so they are always in the corners of the window."""
+        self.watcher_panel = WatcherPanel()
+        self.watcher_panel.stopped.connect(self.hide_watcher_panel)
+        self.top_bar = QWidget()
+        self.top_bar.setFixedHeight(TOP_BAR_HEIGHT)
+        bar = QHBoxLayout(self.top_bar)
+        bar.setContentsMargins(10, 6, 10, 6)
+        self.BOX_VERSION.setIndent(-1)
+        self.BOX_VERSION.setAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        self.BOX_VERSION.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
+        self.date_and_time.setTextFormat(Qt.TextFormat.RichText)
+        self.date_and_time.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.date_and_time.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Preferred)
+        bar.addWidget(self.BOX_VERSION)
+        bar.addStretch(1)
+        bar.addWidget(self.date_and_time)
+        container = QWidget()
+        layout = QVBoxLayout(container)
+        layout.setContentsMargins(0, 0, 0, 0)
+        layout.setSpacing(0)
+        layout.addWidget(self.top_bar)
+        layout.addWidget(self.watcher_panel)
+        layout.addWidget(self.scaled_view, 1)
+        self.setCentralWidget(container)
+        self.clock_timer = QTimer(self)
+        self.clock_timer.setInterval(1000)
+        self.clock_timer.timeout.connect(self.update_clock)
+        self.clock_timer.start()
+        self.update_clock()
+
+    def update_clock(self):
+        """Big time and the date next to it in the top bar (always running, also without a connected box)."""
+        now = QDateTime.currentDateTime()
+        date = QLocale().toString(now.date(), "dddd, d. MMMM yyyy")
+        self.date_and_time.setText(
+            f'<span style="font-size:17pt; font-weight:600;">{now.toString("hh:mm:ss")}</span>'
+            f'&nbsp;&nbsp;<span style="font-size:10pt; color:#94a3b8;">{date}</span>')
+
+    def watcher_extra_height(self):
+        """Height of the top bar and of the STATUS AUTO TESTS panel while it is shown (not part of the saved
+        window size, which is the size of the digital box itself)."""
+        panel = getattr(self, "watcher_panel", None)
+        bar = getattr(self, "top_bar", None)
+        extra = TOP_BAR_HEIGHT if bar is not None else 0
+        return extra + (panel.height() if panel is not None and not panel.isHidden() else 0)
+
+    def _resize_for_watcher_panel(self, delta, show):
+        """The window grows (shrinks) by the panel, so the digital box keeps its size. On a small screen the
+        window only grows as far as the screen allows and gets its old size back when the panel is hidden."""
+        if show:
+            self.watcher_panel.show()
+        if not (self.isMaximized() or self.isFullScreen()):
+            self._snapping = True
+            if show:
+                self._size_without_watcher = self.size()
+                height = self.height() + delta
+                screen = self.screen()
+                if screen is not None:
+                    frame = self.frameGeometry()
+                    room = screen.availableGeometry().bottom() - frame.top() - (frame.height() - self.height())
+                    height = min(height, room)
+                self.resize(self.width(), max(self.height(), height))
+                self._size_with_watcher = self.size()
+            elif getattr(self, "_size_with_watcher", None) == self.size() and getattr(self, "_size_without_watcher", None):
+                self.resize(self._size_without_watcher)
+            else:
+                self.resize(self.width(), max(1, self.height() + delta))
+            self._snapping = False
+        if not show:
+            self.watcher_panel.hide()
 
     def closePyroScreen(self):
         """

@@ -2,7 +2,8 @@ from time import monotonic
 from PyQt6.QtCore import QTime, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (QComboBox, QDialog, QFormLayout, QHBoxLayout, QLabel, QPushButton, QSpinBox,
                              QTimeEdit, QVBoxLayout)
-from .styles import ButtonStyleOff2, ButtonStyleOn2
+from .modern_ui import polish_dialog
+from .styles import set_role
 from .compact_layout import compact_layout_wanted, enlarge_dialog
 
 # low / high temperature are this far below / above the current temperature when the window is opened
@@ -41,8 +42,6 @@ class TemperatureRegulationDialog(QDialog):
         self.status = QLabel('')
         self.startButton = QPushButton('START')
         self.stopButton = QPushButton('STOP')
-        self.startButton.setStyleSheet(ButtonStyleOff2)
-        self.stopButton.setStyleSheet(ButtonStyleOff2)
         self.stopButton.setEnabled(False)
 
         form = QFormLayout()
@@ -65,6 +64,8 @@ class TemperatureRegulationDialog(QDialog):
         self.potCombo.currentIndexChanged.connect(self.on_pot_changed)
         self.startButton.clicked.connect(self.start)
         self.stopButton.clicked.connect(lambda: self.stop())
+        polish_dialog(self, 'Temperature regulation', 'The selected temperature slider goes up and down between the '
+                                                      'low and the high temperature until it is stopped.', 440)
         if compact_layout_wanted():
             enlarge_dialog(self)
 
@@ -107,7 +108,7 @@ class TemperatureRegulationDialog(QDialog):
             widget.setEnabled(not running)
         self.startButton.setEnabled(not running)
         self.stopButton.setEnabled(running)
-        self.startButton.setStyleSheet(ButtonStyleOn2 if running else ButtonStyleOff2)
+        set_role(self.startButton, 'running' if running else 'primary')
         self.runningChanged.emit(running)
 
     def start(self):

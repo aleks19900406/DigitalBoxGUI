@@ -398,10 +398,6 @@
    <property name="toolTip">
     <string/>
    </property>
-   <property name="styleSheet">
-    <string notr="true">border-right-color: rgb(85, 255, 127);
-selection-color: rgb(255, 170, 0);</string>
-   </property>
    <property name="text">
     <string/>
    </property>

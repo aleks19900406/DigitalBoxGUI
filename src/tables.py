@@ -8,9 +8,11 @@ from PyQt6.uic import loadUi
 from PyQt6.QtGui import QFont
 from DigitalBox.lib import dacValueMaxMin
 from . import state
-from .paths import BOX_DIGITAL_DAC_PATH, BOX_DIGITAL_POT_PATH, IMAGE_PATH_OTHER, QT_DESIGNER
+from .paths import BOX_DIGITAL_DAC_PATH, BOX_DIGITAL_POT_PATH, QT_DESIGNER
 from .scaling import make_scalable
-from .styles import ButtonStyleOff2, ButtonStyleOn, ButtonStyleWhite, MainScreenStyle, PotSlicerLabelStyle
+from .styles import ButtonStyleOff2, ButtonStyleOn, ButtonStyleWhite, MainScreenStyle, PotSlicerLabelStyle, flatten_displays, temperature_slider_style
+from . import icons
+from .modern_ui import style_values
 from .helpers import listDigitalDacTable, listDigitalPotTable, sliderColorDac
 
 
@@ -20,6 +22,8 @@ class SetDacPot(QMainWindow):
         ########################## SCREEN PATH CONVERT #############################
         DacScreen = QT_DESIGNER / 'DacTable.ui'
         loadUi(str(DacScreen),self)
+        flatten_displays(self)
+        style_values(self)
         self.setWindowTitle('SET DAC')
         make_scalable(self, 960, 705)
         self.setStyleSheet(MainScreenStyle)
@@ -64,7 +68,7 @@ class SetDacPot(QMainWindow):
         """
         min,max = dacValueMaxMin(self,'Table1')
         R,G,B = sliderColorDac(self,0,min,max)
-        self.dac_pot0.setStyleSheet(f"background-color: rgb({R},{G},{B})")
+        self.dac_pot0.setStyleSheet(temperature_slider_style(R, G, B))
         self.lcdNumber_dac_pot0.display(self.dac_pot0.value())
         return self.dac_pot0.value()
                  
@@ -75,7 +79,7 @@ class SetDacPot(QMainWindow):
         """
         min,max = dacValueMaxMin(self,'Table2')
         R,G,B = sliderColorDac(self,1,min,max)
-        self.dac_pot1.setStyleSheet(f"background-color: rgb({R},{G},{B})")
+        self.dac_pot1.setStyleSheet(temperature_slider_style(R, G, B))
         self.lcdNumber_dac_pot1.display(self.dac_pot1.value())
         return self.dac_pot1.value()
     
@@ -86,7 +90,7 @@ class SetDacPot(QMainWindow):
         """
         min,max = dacValueMaxMin(self,'Table3')
         R,G,B = sliderColorDac(self,2,min,max)
-        self.dac_pot2.setStyleSheet(f"background-color: rgb({R},{G},{B})")
+        self.dac_pot2.setStyleSheet(temperature_slider_style(R, G, B))
         self.lcdNumber_dac_pot2.display(self.dac_pot2.value())
         return self.dac_pot2.value()
     
@@ -97,7 +101,7 @@ class SetDacPot(QMainWindow):
         """ 
         min,max = dacValueMaxMin(self,'Table4')
         R,G,B = sliderColorDac(self,3,min,max)
-        self.dac_pot3.setStyleSheet(f"background-color: rgb({R},{G},{B})")
+        self.dac_pot3.setStyleSheet(temperature_slider_style(R, G, B))
         self.lcdNumber_dac_pot3.display(self.dac_pot3.value())
         return self.dac_pot3.value()
 
@@ -108,7 +112,7 @@ class SetDacPot(QMainWindow):
         """
         min,max = dacValueMaxMin(self,'Table5')
         R,G,B = sliderColorDac(self,4,min,max)
-        self.dac_pot4.setStyleSheet(f"background-color: rgb({R},{G},{B})")
+        self.dac_pot4.setStyleSheet(temperature_slider_style(R, G, B))
         self.lcdNumber_dac_pot4.display(self.dac_pot4.value())
         return self.dac_pot4.value()
 
@@ -119,7 +123,7 @@ class SetDacPot(QMainWindow):
         """
         min,max = dacValueMaxMin(self,'Table6')
         R,G,B = sliderColorDac(self,5,min,max)
-        self.dac_pot5.setStyleSheet(f"background-color: rgb({R},{G},{B})")
+        self.dac_pot5.setStyleSheet(temperature_slider_style(R, G, B))
         self.lcdNumber_dac_pot5.display(self.dac_pot5.value())
         return self.dac_pot5.value()
 
@@ -130,7 +134,7 @@ class SetDacPot(QMainWindow):
         """
         min,max = dacValueMaxMin(self,'Table7')
         R,G,B = sliderColorDac(self,6,min,max)
-        self.dac_pot6.setStyleSheet(f"background-color: rgb({R},{G},{B})")
+        self.dac_pot6.setStyleSheet(temperature_slider_style(R, G, B))
         self.lcdNumber_dac_pot6.display(self.dac_pot6.value())
         return self.dac_pot6.value()
     
@@ -141,7 +145,7 @@ class SetDacPot(QMainWindow):
         """
         min,max = dacValueMaxMin(self,'Table8')
         R,G,B = sliderColorDac(self,7,min,max)
-        self.dac_pot7.setStyleSheet(f"background-color: rgb({R},{G},{B})")
+        self.dac_pot7.setStyleSheet(temperature_slider_style(R, G, B))
         self.lcdNumber_dac_pot7.display(self.dac_pot7.value())
         return self.dac_pot7.value()
 
@@ -169,8 +173,7 @@ class CreatePotTable(QMainWindow):
         self.lableErrorPot.setStyleSheet("color: red")
         self.lableErrorPot.setText("Pot value in Table x.1 is > 765. Table x.2 can not be set")
         ############################## BUTTON STYLE ##################################
-        self.iconSaveOn = QtGui.QIcon()
-        self.iconSaveOn.addPixmap(QtGui.QPixmap(os.path.abspath(f'{IMAGE_PATH_OTHER}/SaveOn.png')))
+        self.iconSaveOn = icons.save_icon("on")
         self.save_value.setIcon(self.iconSaveOn)
         
     def showLableError(self,number):
@@ -253,8 +256,7 @@ class CreateDacTable(QMainWindow):
         self.SelectDacTable.setStyleSheet(ButtonStyleWhite)
         self.save_value.setStyleSheet(ButtonStyleOff2)
         ############################## BUTTON STYLE ####################################
-        self.iconSaveOn = QtGui.QIcon()
-        self.iconSaveOn.addPixmap(QtGui.QPixmap(os.path.abspath(f'{IMAGE_PATH_OTHER}/SaveOn.png')))
+        self.iconSaveOn = icons.save_icon("on")
         self.save_value.setIcon(self.iconSaveOn)
         
     def ChangeValueDac(self):

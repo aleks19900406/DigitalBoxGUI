@@ -9,6 +9,7 @@ from PyQt6.QtWidgets import QAbstractButton, QInputDialog, QLabel, QMessageBox, 
 from .box_marks import (create_box_mark, list_box_marks, load_box_mark, set_box_mark_value, valid_box_mark_name,
                         widget_mark)
 from .compact_layout import compact_layout, compact_layout_wanted
+from .layout_mode import FULL_WINDOW_HEIGHT, FULL_WINDOW_WIDTH
 from .paths import APPLICATION_ROOT
 from .scaling import MIN_WINDOW_WIDTH, fit_window_to_screen
 from .session import device_key
@@ -214,17 +215,27 @@ class LayoutEditMixin:
                              round(rect.height() * scale) + delta.height())
         self._snapping = False
 
+    def view_area(self, full):
+        """The part of the form that has to be visible: the area of the visible controls (while editing also
+        the whole default form, so a control can be dragged to any free place). A window that is wider or higher
+        shows more of the form to the right / below (see ScaledView.fill)."""
+        crop = self.crop_rect(full)
+        if self.layout_edit:
+            return crop.united(QRect(0, 0, FULL_WINDOW_WIDTH, FULL_WINDOW_HEIGHT)).intersected(full)
+        return crop
+
     def apply_window_size(self, width, height):
         """Start / device change: shown area and window size (the one the user set, otherwise the default)."""
         full = QRect(0, 0, width, height)
-        rect = full if self.layout_edit else self.crop_rect(full)
+        rect = self.view_area(full)
         self.scaled_view.set_design_size(width, height, rect)
         if self.isMaximized() or self.isFullScreen():
             return
         width, height = self.window_sizes.get("full", (rect.width(), rect.height()))
         # compact layout without a saved size: as large as the screen allows
-        fit_window_to_screen(self, width, height, enlarge=compact_layout_wanted() and "full" not in self.window_sizes)
-        self._applied_size = (self.width(), self.height())
+        fit_window_to_screen(self, width, height + self.watcher_extra_height(),
+                             enlarge=compact_layout_wanted() and "full" not in self.window_sizes)
+        self._applied_size = (self.width(), self.height() - self.watcher_extra_height())
 
     def change_view_area(self):
         """EDIT LAYOUT on/off or controls moved/removed: the window keeps the scale, so it shrinks (grows)
@@ -233,7 +244,7 @@ class LayoutEditMixin:
         full = QRect(0, 0, self.content_widget.width(), self.content_widget.height())
         if self.layout_edit and compact_layout_wanted():
             return  # small screen: the window and the scale stay as they are while editing
-        rect = full if self.layout_edit else self.crop_rect(full)
+        rect = self.view_area(full)
         if rect == view.view_rect:
             return
         scale = view.scale_factor()
@@ -241,7 +252,7 @@ class LayoutEditMixin:
         if self.isMaximized() or self.isFullScreen():
             return
         self._fit_window_to_view(scale)
-        self._applied_size = (self.width(), self.height())
+        self._applied_size = (self.width(), self.height() - self.watcher_extra_height())
         if not self.layout_edit:
             self.window_sizes["full"] = self._applied_size
             self._save_layout()
@@ -252,18 +263,11 @@ class LayoutEditMixin:
             self._resize_timer.start()
 
     def _remember_window_size(self):
-        """The user changed the window size by hand: remove the empty bars around the content and save the size."""
+        """The user changed the window size by hand: save it (the form fills the window, see ScaledView.fill)."""
         if (self.isMaximized() or self.isFullScreen() or self.isMinimized() or not self.isVisible()
                 or self.layout_edit):
             return
-        view = self.scaled_view
-        rect = view.view_rect
-        scale = view.scale_factor()
-        delta = self.size() - view.viewport().size()
-        if (abs(round(rect.width() * scale) + delta.width() - self.width()) > 1
-                or abs(round(rect.height() * scale) + delta.height() - self.height()) > 1):
-            self._fit_window_to_view(scale)
-        size = (self.width(), self.height())
+        size = (self.width(), self.height() - self.watcher_extra_height())
         if size == self._applied_size:
             return
         self._applied_size = size

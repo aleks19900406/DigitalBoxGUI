@@ -19,7 +19,7 @@ Usage: python watcher_rpi_camera.py [ip] [port] [interval_seconds] [--passive] [
                                     [--title TEXT] [--pos X,Y]
   --passive  never use the live view: only follow the images the tests take (the camera is never started)
   --model    device whose display is shown (Elements, CraftF, CraftG, Hi7, G800, ...)
-  --config   configuration.json (default: found next to this script or in OvenDeviceConnect/)
+  --config   configuration.json (default: the application's own, else found next to this script or in OvenDeviceConnect/)
   --title    window title (default: the model name)
   --pos X,Y  where to put the window on the screen
 Several cameras at once: start one watcher per RPi (watcher_gui.py does that and arranges the windows).
@@ -192,10 +192,14 @@ def discover_cameras(base_ip, port=PORT, on_found=None, on_progress=None, stop_e
 
 # ---------------------------------------------------------------- device display configuration
 def find_config(path=None):
-    """configuration.json of OvenDeviceConnect: the given path, $OVEN_DEVICE_CONFIG, next to this
-    script, or OvenDeviceConnect/configuration.json in any parent folder. None when not found."""
+    """configuration.json: the given path, $OVEN_DEVICE_CONFIG, the one of this application (next to the
+    program or in the project folder), next to this script, or OvenDeviceConnect/configuration.json in
+    any parent folder. None when not found."""
     here = Path(__file__).resolve().parent
-    candidates = [path, os.environ.get(CONFIG_ENV), here / "configuration.json"]
+    candidates = [path, os.environ.get(CONFIG_ENV)]
+    if getattr(sys, "frozen", False):
+        candidates.append(Path(sys.executable).resolve().parent / "configuration.json")
+    candidates += [here.parent / "configuration.json", here / "configuration.json"]
     candidates += [p / "OvenDeviceConnect" / "configuration.json" for p in here.parents]
     for candidate in candidates:
         if candidate and Path(candidate).is_file():
@@ -455,9 +459,12 @@ def main(ip, port, interval, passive=False, display=None, title=None, position=N
                 msg = "Receiving test images"
             report(msg)
 
+            # a test run that keeps reporting progress is Busy for its whole duration, also while the camera
+            # is reset between tests (the camera's own test flag is then off for a moment)
+            run_active = status.test_busy or status.progress is not None
             label = ("Unknown" if not status.live_supported else
-                     "Busy" if status.test_busy else "Available")
-            ok = status.live_supported and not status.test_busy
+                     "Busy" if run_active else "Available")
+            ok = status.live_supported and not run_active
             view = placeholder_view(msg) if frame is None else frame
             if status.live_failed:
                 label, ok = f"{label} | Camera error", False
@@ -507,7 +514,10 @@ def parse_position(text):
 def auto_watch(args):
     import tkinter as tk
     from tkinter import ttk
-    import watcher_gui as launcher
+    if __package__:
+        from . import watcher_gui as launcher
+    else:
+        import watcher_gui as launcher
 
     local_ip = launcher.get_local_ip()
     base_ip = local_ip.rsplit('.', 1)[0]
@@ -565,7 +575,7 @@ def auto_watch(args):
         if stop_event.is_set():
             return
         print(f"Found camera at {ip}", flush=True)
-        hostname = launcher.get_rpi_hostname(ip, password) if can_lookup else None
+        hostname = launcher.get_rpi_hostname_retry(ip, password, stop_event=stop_event) if can_lookup else None
         hostname_key = hostname.strip().lower() if hostname else None
         model = requested_model or remembered.get(hostname) or launcher.detect_model(hostname, models)
         if model not in models:
@@ -749,9 +759,8 @@ def display_for_model(name, config=None):
         sys.exit(f"Unknown model '{name}'. Available: {', '.join(models)}")
     return by_lower[name.lower()], models[by_lower[name.lower()]]
 
-if __name__ == "__main__":
-    #python watcher_rpi_camera.py <IP-RPi> 9010 0.5
-    args = parse_args(sys.argv[1:])
+def cli(argv=None):
+    args = parse_args(argv)
     ensure_display()
     if args.ip is None:
         auto_watch(args)
@@ -762,3 +771,7 @@ if __name__ == "__main__":
             sys.exit("--size must contain two positive whole numbers")
         main(args.ip, args.port, args.interval, passive=args.passive, display=display,
              title=args.title or model, position=parse_position(args.pos), size=size)
+
+
+if __name__ == "__main__":
+    cli()

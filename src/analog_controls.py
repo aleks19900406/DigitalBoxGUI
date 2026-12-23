@@ -3,9 +3,9 @@ import traceback
 from PyQt6.QtGui import QFont
 from DigitalBox.lib import set_DAC, set_digital_pot, tablePotMaxMin, tableValueMaxMin
 from . import state
-from .styles import InputStyleOn, PotSlicerLabelStyle
+from .styles import InputStyleOn, PotSlicerLabelStyle, temperature_slider_style
 from .box_marks import box_mark_name
-from .compact_layout import POT_SLIDER_STYLE, compact_inputs_arranged, compact_layout_wanted, pack_inputs
+from .compact_layout import compact_inputs_arranged, compact_layout_wanted, pack_inputs
 from .helpers import listDigitalPotTable, sliderColor
 
 
@@ -13,11 +13,10 @@ class AnalogControlsMixin:
     def color_pot_slider(self, index, R, G, B):
         """Background color of an active slider; the compact layout keeps its large groove and handle."""
         slider = getattr(self, f'digital_pot{index}')
-        color = f"background-color: rgb({R},{G},{B})"
         if slider.property('compact_slider'):
-            slider.setStyleSheet(POT_SLIDER_STYLE + f"QSlider {{ {color}; }}")
+            slider.setStyleSheet(temperature_slider_style(R, G, B, groove=20, handle=44, ring=4))
         else:
-            slider.setStyleSheet(color)
+            slider.setStyleSheet(temperature_slider_style(R, G, B))
 
     def digitalPotTable(self,potTable):
         """
@@ -304,7 +303,6 @@ class AnalogControlsMixin:
         """
        
         self.SetFrequency1.setValue(self.SetPwmBar1.value())
-        self.SetPwmBar1.setStyleSheet(f"background-color: rgb({250-int((self.SetPwmBar1.value()/100))},{250-int((self.SetPwmBar1.value()/100))},255)")
 
     def SetFrequencyBar2(self):
         """
@@ -312,7 +310,6 @@ class AnalogControlsMixin:
         - color the slider when value change
         """
         self.SetFrequency2.setValue(self.SetPwmBar2.value())
-        self.SetPwmBar2.setStyleSheet(f"background-color: rgb({250-int((self.SetPwmBar2.value()/100))},{250-int((self.SetPwmBar2.value()/100))},255)")
 
     def set_pwm1(self):
         """

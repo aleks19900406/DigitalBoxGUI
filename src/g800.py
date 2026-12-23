@@ -11,6 +11,7 @@ from PyQt6.QtCore import QThreadPool, QTimer
 from . import state
 from .paths import QT_DESIGNER
 from .scaling import make_scalable
+from .modern_ui import style_headings
 from .styles import ButtonStyleOff2, ButtonStyleOn, ButtonStyleWhite
 from .devices import listDeviceConnection, serial_port_name
 from .helpers import listLanguages
@@ -49,6 +50,7 @@ class DeviceG800(QMainWindow):
         loadUi(str(DacTable), self)
         self.setWindowTitle("H800")
         make_scalable(self, 700, 440)
+        style_headings(self)
         self.device_connect.setText('DEVICE CONNECT:')
         self.device_connect.setStyleSheet("color: gray")
         self.setLanguage.textActivated.connect(self.setlanguage)

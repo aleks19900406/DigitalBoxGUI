@@ -2,7 +2,8 @@ from time import monotonic
 from PyQt6.QtCore import QTime, QTimer, pyqtSignal
 from PyQt6.QtWidgets import (QComboBox, QDialog, QFormLayout, QHBoxLayout, QLabel, QProgressBar,
                              QPushButton, QSpinBox, QTimeEdit, QVBoxLayout)
-from .styles import ButtonStyleOff2, ButtonStyleOn2
+from .modern_ui import polish_dialog
+from .styles import set_role
 from .compact_layout import compact_layout_wanted, enlarge_dialog
 
 # the end temperature is this much above the start temperature until the user changes it
@@ -41,8 +42,6 @@ class TemperatureRampDialog(QDialog):
         self.status = QLabel('')
         self.startButton = QPushButton('START')
         self.stopButton = QPushButton('STOP')
-        self.startButton.setStyleSheet(ButtonStyleOff2)
-        self.stopButton.setStyleSheet(ButtonStyleOff2)
         self.stopButton.setEnabled(False)
 
         form = QFormLayout()
@@ -67,6 +66,8 @@ class TemperatureRampDialog(QDialog):
         self.endTemp.valueChanged.connect(self.on_end_changed)
         self.startButton.clicked.connect(self.start)
         self.stopButton.clicked.connect(lambda: self.stop())
+        polish_dialog(self, 'Temperature ramp', 'The selected temperature slider moves slowly from the start to the '
+                                                'end temperature in the given time.')
         if compact_layout_wanted():
             enlarge_dialog(self)
 
@@ -123,7 +124,7 @@ class TemperatureRampDialog(QDialog):
         self.duration.setEnabled(not running)
         self.startButton.setEnabled(not running)
         self.stopButton.setEnabled(running)
-        self.startButton.setStyleSheet(ButtonStyleOn2 if running else ButtonStyleOff2)
+        set_role(self.startButton, 'running' if running else 'primary')
         self.runningChanged.emit(running)
 
     def start(self):

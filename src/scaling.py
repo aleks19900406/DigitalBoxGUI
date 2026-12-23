@@ -11,7 +11,10 @@ FRAME_HEIGHT = 40
 
 
 class ScaledView(QGraphicsView):
-    """Shows a widget with fixed design size and scales it (with fonts) to the size of the view."""
+    """Shows a widget with fixed design size and scales it (with fonts) to the size of the view.
+
+    fill=True: the view is not only the area that has to be visible (view_rect) but all that fits in the window at the
+    same scale, so a window wider (higher) than the area shows more of the widget on the right (below)."""
 
     def __init__(self, content, parent=None):
         super().__init__(parent)
@@ -23,27 +26,40 @@ class ScaledView(QGraphicsView):
         self.viewport().setBackgroundRole(QPalette.ColorRole.Window)
         self.setScene(QGraphicsScene(self))
         self.content = content
+        self.fill = False
         self.proxy = self.scene().addWidget(content)
         self.view_rect = QRect(0, 0, max(1, content.width()), max(1, content.height()))
 
     def set_design_size(self, width, height, view_rect=None):
-        """The content has the size width x height; only view_rect of it is shown (default: all of it)."""
+        """The content has the size width x height; at least view_rect of it is shown (default: all of it)."""
         self.view_rect = view_rect or QRect(0, 0, width, height)
         self.content.setFixedSize(width, height)
-        self.scene().setSceneRect(QRectF(self.view_rect))
         self._refit()
 
     def scale_factor(self):
         return min(self.viewport().width() / self.view_rect.width(),
                    self.viewport().height() / self.view_rect.height())
 
+    def shown_rect(self):
+        """The part of the content that is shown."""
+        rect = QRectF(self.view_rect)
+        if self.fill:
+            factor = self.scale_factor()
+            if factor > 0:
+                content = QRectF(0, 0, self.content.width(), self.content.height())
+                rect.setWidth(min(max(rect.width(), self.viewport().width() / factor), content.right() - rect.x()))
+                rect.setHeight(min(max(rect.height(), self.viewport().height() / factor), content.bottom() - rect.y()))
+        return rect
+
     def _refit(self):
         factor = self.scale_factor()
         if factor <= 0:
             return
+        shown = self.shown_rect()
+        self.scene().setSceneRect(shown)
         self.resetTransform()
         self.scale(factor, factor)
-        self.centerOn(QRectF(self.view_rect).center())
+        self.centerOn(shown.center())
 
     def resizeEvent(self, event):
         super().resizeEvent(event)

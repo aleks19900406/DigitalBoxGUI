@@ -7,7 +7,7 @@ import sys
 from PyQt6.QtGui import QGuiApplication
 from PyQt6.QtWidgets import QPushButton
 
-from .styles import ACCENT, arrow_image
+from .styles import ACCENT, arrow_image, slider_style
 
 # BOX_GUI_COMPACT=1 / 0 forces the compact / the full layout, otherwise the compact one is used on Linux
 # when the screen is smaller than the full form
@@ -15,13 +15,7 @@ ENVIRONMENT_VARIABLE = "BOX_GUI_COMPACT"
 POT_SLIDER_HEIGHT = 340
 POT_SLIDER_WIDTH = 88
 # a thicker groove and a large handle that is easy to grab with a finger (the colors come from the theme)
-POT_SLIDER_STYLE = (
-    "QSlider { background: transparent; }"
-    "QSlider::groove:vertical { background: transparent; width: 20px; border-radius: 10px; }"
-    f"QSlider::add-page:vertical {{ background: {ACCENT}; width: 20px; border-radius: 10px; }}"
-    "QSlider::sub-page:vertical { background: palette(mid); width: 20px; border-radius: 10px; }"
-    f"QSlider::handle:vertical {{ background: palette(base); border: 4px solid {ACCENT};"
-    " height: 56px; margin: 0 -30px; border-radius: 30px; }")
+POT_SLIDER_STYLE = slider_style(ACCENT, True, groove=20, handle=44, ring=4)
 POT_FOLLOWERS = ("PotMin", "lcdNumber_digital_pot", "labelDigitalPot")
 POT_WIDGET = re.compile(r"^(?:digital_pot|PotMin|PotMax|lcdNumber_digital_pot|labelDigitalPot)\d+$")
 OUTPUT_COLUMNS = 4

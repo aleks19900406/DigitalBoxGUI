@@ -3,7 +3,8 @@ import traceback
 from .responsive import responsive_sleep as sleep  # a pause which does not freeze the window (plain sleep in a worker thread)
 import openpyxl
 from PyQt6 import QtGui
-from .paths import DATA_SAVE, IMAGE_PATH_OTHER
+from . import icons
+from .paths import DATA_SAVE
 from .box_marks import box_mark_name
 from .styles import ButtonStyleOn, ButtonStyleWhite
 
@@ -121,8 +122,7 @@ class SavingMixin:
                 self.repeatSaveData = 0
                 self.ExcelFile.setStyleSheet(ButtonStyleWhite)
                 self.refreshSaveData.stop()
-                self.iconSaveData.addPixmap(QtGui.QPixmap(os.path.abspath(f'{IMAGE_PATH_OTHER}/SaveOff.png')))
-                self.startStopSaving.setIcon(self.iconSaveData)
+                icons.set_save_icon(self.startStopSaving, "off")
                 self.startSaveThread()
                 self.timeSave =self.indexSaveData * 0.001     # calculation saving time
                 if self.indexSaveData > 3000:
@@ -316,14 +316,13 @@ class SavingMixin:
                 if  self.indexButtonSave == 1:
                     self.ExcelFile.setStyleSheet(ButtonStyleOn)
                     self.startStopSaving.setEnabled(True)
-                    self.startStopSaving.setIcon(self.iconSaveData)
+                    icons.set_save_icon(self.startStopSaving, "on")
                     self.refreshSaveData.start()
                     sleep(2)
                 else:
                     self.ExcelFile.setStyleSheet(ButtonStyleWhite)
                     self.refreshSaveData.stop()
-                    self.iconSaveData.addPixmap(QtGui.QPixmap(os.path.abspath(f'{IMAGE_PATH_OTHER}/SaveOff.png')))
-                    self.startStopSaving.setIcon(self.iconSaveData)
+                    icons.set_save_icon(self.startStopSaving, "off")
             else:
                 self.label_errorSaveFile.setVisible(True)
                 self.label_saveFile.setVisible(False)

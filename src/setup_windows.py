@@ -1,11 +1,13 @@
 import os
 from pathlib import Path
 from PyQt6 import QtGui
+from PyQt6.QtCore import QSize
 from PyQt6.QtWidgets import QMainWindow
 from PyQt6.uic import loadUi
 from DigitalBox.lib import getLBModel
-from . import state
-from .paths import IMAGES_PATH, QT_DESIGNER
+from . import icons, state
+from .modern_ui import add_card, style_headings
+from .paths import QT_DESIGNER
 from .scaling import make_scalable
 from .styles import ButtonStyleOff2, ButtonStyleOn2, MainScreenStyle
 
@@ -41,6 +43,9 @@ class HusaSetModule(QMainWindow):
             getattr(self, f'MODEL_{index}').setStyleSheet(ButtonStyleOff2)
         for index in range(1,7):
             getattr(self, f'M{index}_LB').setStyleSheet(ButtonStyleOff2)
+        style_headings(self)
+        add_card(self, ['label_3'] + [f'M{index}_LB' for index in range(1, 7)], pad=6)
+        add_card(self, ['label_2'] + [f'MODEL_{index}' for index in range(1, 12)], pad=6)
 
     def closeEvent(self, event):
         """
@@ -209,35 +214,15 @@ class Bio21PyroSetSystem(QMainWindow):
         self.SYSTEM11.clicked.connect(self.set_system11)
         self.SYSTEM12.clicked.connect(self.set_system12)
         ############################ ADD IMAGE TO ALL BUTTON ################################
-        icon = QtGui.QIcon()
-        icon.addPixmap(QtGui.QPixmap(os.path.abspath(f'{IMAGES_PATH}/Standby.png')))
-        self.SYSTEM0.setIcon(icon)
-        icon.addPixmap(QtGui.QPixmap(os.path.abspath(f'{IMAGES_PATH}/fastpreheat.png')))
-        self.SYSTEM1.setIcon(icon)
-        icon.addPixmap(QtGui.QPixmap(os.path.abspath(f'{IMAGES_PATH}/TopBottomFan.png')))
-        self.SYSTEM2.setIcon(icon)
-        icon.addPixmap(QtGui.QPixmap(os.path.abspath(f'{IMAGES_PATH}/LargeGrillFan.png')))
-        self.SYSTEM3.setIcon(icon)
-        icon.addPixmap(QtGui.QPixmap(os.path.abspath(f'{IMAGES_PATH}/HotAirTop.png')))
-        self.SYSTEM4.setIcon(icon)
-        icon.addPixmap(QtGui.QPixmap(os.path.abspath(f'{IMAGES_PATH}/HotAir.png')))
-        self.SYSTEM5.setIcon(icon)
-        icon.addPixmap(QtGui.QPixmap(os.path.abspath(f'{IMAGES_PATH}/TopBottom.png')))
-        self.SYSTEM6.setIcon(icon)
-        icon.addPixmap(QtGui.QPixmap(os.path.abspath(f'{IMAGES_PATH}/LargeGrill.png')))
-        self.SYSTEM7.setIcon(icon)
-        icon.addPixmap(QtGui.QPixmap(os.path.abspath(f'{IMAGES_PATH}/HotAir.png')))
-        self.SYSTEM8.setIcon(icon)
-        icon.addPixmap(QtGui.QPixmap(os.path.abspath(f'{IMAGES_PATH}/HotAirBottom.png')))
-        self.SYSTEM9.setIcon(icon)
-        icon.addPixmap(QtGui.QPixmap(os.path.abspath(f'{IMAGES_PATH}/HotAirBottom.png')))
-        self.SYSTEM10.setIcon(icon)
-        icon.addPixmap(QtGui.QPixmap(os.path.abspath(f'{IMAGES_PATH}/defrost.png')))
-        self.SYSTEM11.setIcon(icon)
-        icon.addPixmap(QtGui.QPixmap(os.path.abspath(f'{IMAGES_PATH}/pyro.png')))
-        self.SYSTEM12.setIcon(icon)
-        for index in range(0,13):
-            getattr(self, f'SYSTEM{index}').setStyleSheet(ButtonStyleOff2)
+        programs = ("standby", "preheat", "top_bottom_fan", "grill_fan", "hot_air_top", "hot_air", "top_bottom",
+                    "grill", "hot_air", "hot_air_bottom", "hot_air_bottom", "defrost", "pyro")
+        for index, program in enumerate(programs):
+            button = getattr(self, f'SYSTEM{index}')
+            button.setIcon(icons.oven_icon(program))
+            button.setIconSize(QSize(32, 32))
+            button.setStyleSheet(ButtonStyleOff2)
+        style_headings(self)
+        add_card(self, ['label_3'] + [f'SYSTEM{index}' for index in range(13)], pad=14)
     
     def closeEvent(self, event):
         """

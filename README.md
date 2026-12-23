@@ -107,6 +107,13 @@ pravico pisanja. Za prenos obstojecih nastavitev in meritev prenesi tudi te mape
 Python za osnovni zagon ni potreben; obstojeci avtomatizacijski skripti,
 ki posebej zaganjajo conda/Python okolje, to okolje se vedno potrebujejo.
 
+Tipka `STATUS AUTO TESTS` odpre kamere v plosci na vrhu glavnega okna (okno se
+poveca za plosco); ponoven klik plosco skrije. Prikaz je del iste aplikacije, ne
+zazene se noben loceni proces ali okno. Knjiznice za kamere (OpenCV, NumPy) so
+vkljucene v EXE; ciljni Windows racunalnik ne potrebuje Pythona, Anaconde ali
+okolja `testOven3.12`. Za vsako kamero se prikaze samo display po `display_config`
+iz `configuration.json`. Samostojni watcher (`--camera-watcher`) ostaja na voljo.
+
 ## Lokalne nastavitve (geslo RPi)
 
 Geslo za iskanje naprav v omrezju ni vec v kodi. Aplikacija ga prebere iz

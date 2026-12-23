@@ -178,8 +178,7 @@ def launch():
     state.deviceBio24 = DeviceBio24()
     #state.deviceG800.show()
     loading("Opening digital box...")
-    if sys.platform.startswith("linux"):
-        state.mainWindow.setWindowState(Qt.WindowState.WindowMaximized)  # always over the whole screen
+    state.mainWindow.setWindowState(Qt.WindowState.WindowMaximized)  # always over the whole screen
     state.mainWindow.show()
     if splash is not None:
         splash.close_animated()

@@ -3,9 +3,13 @@ from PyQt6.QtCore import QRect
 from .compact_layout import (EDITOR_BUTTONS, compact_layout_wanted, enlarge_buttons, enlarge_connection,
                              enlarge_pot_texts, shrink_pots)
 from .scaling import make_scalable
+from .modern_ui import CardManager, arrange_full_layout, style_text, style_values
 
-FULL_WINDOW_WIDTH = 1530
-FULL_WINDOW_HEIGHT = 1050
+FULL_WINDOW_WIDTH = 1570
+FULL_WINDOW_HEIGHT = 1130
+# the controls can be placed anywhere on this much larger area (the window shows as much of it as fits)
+CANVAS_WIDTH = 3840
+CANVAS_HEIGHT = 2160
 
 # separator lines of the form are not shown (they overlap the text)
 SEPARATOR_LINES = ('line',) + tuple(f'line_{index}' for index in range(2, 13))
@@ -42,10 +46,17 @@ class LayoutModeMixin:
             enlarge_pot_texts(self)
             enlarge_connection(self)
             enlarge_buttons(self)
+        else:
+            arrange_full_layout(self)
         self.setup_layout_editor()
         if compact_layout_wanted():
             enlarge_buttons(self, EDITOR_BUTTONS)
+        else:
+            style_text(self)
         self.apply_layout()
+        style_values(self)
+        if not compact_layout_wanted():
+            self.card_manager = CardManager(self)
 
     def apply_layout(self):
         """The default positions plus the layout of the user (moved and deleted controls, window size)."""
@@ -59,6 +70,7 @@ class LayoutModeMixin:
                                        else self.digital_input_systems_geometry)
         for name in SEPARATOR_LINES:
             getattr(self, name).setVisible(False)
-        self.scaled_view.set_design_size(FULL_WINDOW_WIDTH, FULL_WINDOW_HEIGHT)
-        self.apply_window_size(FULL_WINDOW_WIDTH, FULL_WINDOW_HEIGHT)
+        self.scaled_view.fill = True
+        self.scaled_view.set_design_size(CANVAS_WIDTH, CANVAS_HEIGHT)
+        self.apply_window_size(CANVAS_WIDTH, CANVAS_HEIGHT)
         self._crop_ready = True

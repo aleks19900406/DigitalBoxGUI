@@ -92,6 +92,13 @@ class CheckUpdateThread(QThread):
                 "error": None,
             })
 
+        except requests.HTTPError as e:
+            if e.response is not None and e.response.status_code == 404:
+                error = ("GitHub has no public release for this application (404).\n"
+                         "The repository is private or no release has been published yet.")
+            else:
+                error = str(e)
+            self.update_checked.emit({"has_update": False, "version": None, "error": error})
         except Exception as e:
             self.update_checked.emit({
                 "has_update": False,
@@ -100,6 +107,53 @@ class CheckUpdateThread(QThread):
             })
         finally:
             self.quit()
+
+
+class GitUpdateThread(QThread):
+    """Updates a source installation (not the packaged exe): git pull in the application folder."""
+
+    def __init__(self, folder: Path):
+        super().__init__()
+        self.folder = folder
+        self.success = False
+        self.message = ""
+
+    def run(self):
+        self.success, self.message = git_update(self.folder)
+
+
+def git_update(folder: Path, timeout: int = 180):
+    """(success, message): the application folder is a git checkout that is brought to the newest version of its
+    branch. Refuses (nothing is changed) when files of the program were edited here or the history diverged."""
+    def git(*arguments):
+        return subprocess.run(["git", "-C", str(folder), *arguments], capture_output=True, text=True, timeout=timeout,
+                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+    try:
+        if git("rev-parse", "--is-inside-work-tree").stdout.strip() != "true":
+            return False, "This installation is not a git checkout, so it cannot be updated automatically."
+        changed = git("status", "--porcelain", "--untracked-files=no").stdout.strip()
+        if changed:
+            return False, "Program files were changed on this computer:\n" + changed[:400]
+        result = git("pull", "--ff-only", "--tags")
+        output = (result.stdout + result.stderr).strip()
+        if result.returncode != 0:
+            return False, output[-600:] or "git pull failed"
+        return True, output[-600:]
+    except FileNotFoundError:
+        return False, "git is not installed on this computer."
+    except (OSError, subprocess.SubprocessError) as error:
+        return False, str(error)
+
+
+def restart_source_application(folder: Path):
+    """Start the application again after this process has ended (so the single-instance lock is free)."""
+    code = ("import subprocess, sys, time; time.sleep(3); "
+            "subprocess.Popen([sys.executable, '-m', 'src.main'], cwd=sys.argv[1])")
+    kwargs = {"start_new_session": True} if os.name != "nt" else {
+        "creationflags": getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)}
+    subprocess.Popen([sys.executable, "-c", code, str(folder)], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                     stderr=subprocess.DEVNULL, **kwargs)
 
 
 class DownloadUpdateThread(QThread):
@@ -119,7 +173,7 @@ class DownloadUpdateThread(QThread):
             self.success = download_installer(self.installer_url, self.current_exe, self.progress.emit)
 
 
-def check_github_updates(parent_window, current_version: str = "5.5.3") -> bool:
+def check_github_updates(parent_window, current_version: str = "5.6.0") -> bool:
     """Check GitHub for updates and show dialog."""
     if requests is None or version is None:
         QMessageBox.warning(

@@ -10,12 +10,13 @@ from PyQt6.QtWidgets import QMainWindow
 from PyQt6.uic import loadUi
 from DigitalBox.Connection import BIO24
 from DigitalBox.ElementsConnect import DeviceConnection
-from PyQt6.QtCore import QThread
-from PyQt6.QtCore import QDateTime, QThreadPool, QTimer
+from PyQt6.QtCore import QDateTime, QSize, QThread, QThreadPool, QTimer
 from PyQt6.QtGui import QFont
-from . import state
-from .paths import DATA_SAVE, IMAGE_PATH_OTHER, QT_DESIGNER
+from . import icons, state
+from .paths import DATA_SAVE, QT_DESIGNER
 from .scaling import make_scalable
+from .modern_ui import style_headings
+from .switch_painter import IndicatorPainter
 from .styles import ButtonStyleOff2, ButtonStyleOn, ButtonStyleWhite, InputStyleOff, InputStyleOn
 from .discovery import NetworkScanner
 from .workers import Worker
@@ -40,8 +41,12 @@ class DeviceBio24(QMainWindow):
         self.refreshSaving = 1000
         DacTable = QT_DESIGNER / 'Bio24.ui'
         loadUi(str(DacTable), self)
+        self.indicator_painter = IndicatorPainter(self)
+        for index in range(21):
+            getattr(self, f'RELAY_{index}').installEventFilter(self.indicator_painter)
         self.setWindowTitle("BIO24")
         make_scalable(self, 750, 770)
+        style_headings(self)
         self.device_connect.setText('DEVICE CONNECT:')
         self.device_connect.setStyleSheet("color: gray")
         # Create a QTextCursor object
@@ -95,13 +100,11 @@ class DeviceBio24(QMainWindow):
         self.backupSave.setStyleSheet("color: red")
         self.startStopSaving.clicked.connect(self.startStopSave)
         self.startStopSaving.setEnabled(False)
-        self.startStopSaving.setStyleSheet(ButtonStyleOff2)
         self.refreshSaveData = QTimer()
         self.refreshSaveData.timeout.connect(self.savingData)  # 
         self.refreshSaveData.setInterval(state.MAIN_TIME_REFRESHING)
-        self.iconSaveData = QtGui.QIcon()
-        self.iconSaveData.addPixmap(QtGui.QPixmap(os.path.abspath(f'{IMAGE_PATH_OTHER}/SaveOn.png')))
-        self.startStopSaving.setIcon(self.iconSaveData)
+        icons.set_save_icon(self.startStopSaving, "off")
+        self.startStopSaving.setIconSize(QSize(40, 40))
         self.timer_relay_state = QTimer()
         self.timer_relay_state.timeout.connect(self.check_relay_state)  # 
         self.timer_relay_state.setInterval(300)
@@ -521,14 +524,13 @@ class DeviceBio24(QMainWindow):
                 if  self.indexButtonSave == 1:
                     self.ExcelFile.setStyleSheet(ButtonStyleOn)
                     self.startStopSaving.setEnabled(True)
-                    self.startStopSaving.setIcon(self.iconSaveData)
+                    icons.set_save_icon(self.startStopSaving, "on")
                     self.refreshSaveData.start()
                     sleep(2)
                 else:
                     self.ExcelFile.setStyleSheet(ButtonStyleWhite)
                     self.refreshSaveData.stop()
-                    self.iconSaveData.addPixmap(QtGui.QPixmap(os.path.abspath(f'{IMAGE_PATH_OTHER}/SaveOff.png')))
-                    self.startStopSaving.setIcon(self.iconSaveData)
+                    icons.set_save_icon(self.startStopSaving, "off")
             else:
                 self.label_errorSaveFile.setVisible(True)
                 self.label_saveFile.setVisible(False)
@@ -547,14 +549,7 @@ class DeviceBio24(QMainWindow):
         - save data to excel file
         - if refreshing is 1s create new file every 24ur
         """
-        if(self.indexSaveData % 2) == 0:
-                self.iconSaveData.addPixmap(QtGui.QPixmap(os.path.abspath(f'{IMAGE_PATH_OTHER}/SaveOn.png')))
-                self.startStopSaving.setIcon(self.iconSaveData)
-                #self.startStopSaving.setStyleSheet(ButtonStyleOn2)
-        else:
-            self.iconSaveData.addPixmap(QtGui.QPixmap(os.path.abspath(f'{IMAGE_PATH_OTHER}/SaveOn1.png')))
-            self.startStopSaving.setIcon(self.iconSaveData)
-            #self.startStopSaving.setStyleSheet(ButtonStyleOff2)
+        icons.set_save_icon(self.startStopSaving, "on" if (self.indexSaveData % 2) == 0 else "alt")
         self.time=QDateTime.currentDateTime()
         if self.indexSaveData == 86400:  ### saving data to file 24h if refreshing is 1s
             self.refreshSaveData.stop()
@@ -652,8 +647,7 @@ class DeviceBio24(QMainWindow):
                 self.ExcelFile.setStyleSheet(ButtonStyleWhite)
                 self.refreshSaveData.stop()
                 sleep(1)
-                self.iconSaveData.addPixmap(QtGui.QPixmap(os.path.abspath(f'{IMAGE_PATH_OTHER}/SaveOff.png')))
-                self.startStopSaving.setIcon(self.iconSaveData)
+                icons.set_save_icon(self.startStopSaving, "off")
                 self.saveDataThread.start(self.saveToCsv)
                 self.timeSave =self.indexSaveData * 0.001     # calculation saving time
                 if self.indexSaveData > 3000:

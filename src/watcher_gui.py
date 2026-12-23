@@ -18,13 +18,21 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-import watcher_rpi_camera as w
+if __package__:
+    from . import watcher_rpi_camera as w
+    from .local_settings import load_rpi_password
+    from .paths import watcher_command
+else:
+    import watcher_rpi_camera as w
+    from local_settings import load_rpi_password
+    from paths import watcher_command
 
 SSH_USER = "pi"
-DEFAULT_SSH_PASSWORD = "aleks1990"  # same default as OvenDeviceConnect; $RPI_SSH_PASSWORD or the window override it
+DEFAULT_SSH_PASSWORD = load_rpi_password()  # from local_settings.json / $DIGITAL_BOX_PASSWORD, never from the code
 DEVICES_FILE = Path(__file__).with_name("watcher_devices.json")  # RPi name -> device, remembered answers
 _DEFAULT_SCAN_CONFIG = {
     'ranges': [
@@ -85,6 +93,19 @@ def get_rpi_hostname(ip, password):
         return None
     finally:
         ssh.close()
+
+def get_rpi_hostname_retry(ip, password, attempts=4, stop_event=None):
+    """get_rpi_hostname, tried again when the SSH login fails once (an RPi that is busy answers late)."""
+    for attempt in range(attempts):
+        hostname = get_rpi_hostname(ip, password)
+        if hostname:
+            return hostname
+        if attempt < attempts - 1:
+            if stop_event is None:
+                time.sleep(1)
+            elif stop_event.wait(1):
+                break
+    return None
 
 def scan_rpi(base_ip, start, end, password, on_found, on_done):
     """Ping every address in the range and try an SSH login on those that answer."""
@@ -408,7 +429,11 @@ class Launcher:
         title = " - ".join(part for part in (model or "Watcher", hostname or ip) if part)
         size = w.start_size(self.models[model] if model else None)
         pos = self.place(size)
-        cmd = [sys.executable, str(Path(w.__file__).resolve()), ip, str(w.PORT), str(w.POLL_INTERVAL),
+        command = watcher_command()
+        if command is None:
+            messagebox.showerror("Watcher", "Camera watcher not found.")
+            return False
+        cmd = [*command[0], ip, str(w.PORT), str(w.POLL_INTERVAL),
                "--title", title, "--pos", f"{pos[0]},{pos[1]}"]
         if model:
             cmd += ["--model", model, "--config", str(self.config_path)]
