@@ -17,8 +17,8 @@ from PyQt6.QtGui import QImage, QPixmap
 from PyQt6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QMessageBox, QProgressBar, QScrollArea, QSizePolicy,
                              QVBoxLayout, QWidget)
 
-PANEL_HEIGHT = 250
-IMAGE_HEIGHT = 112
+PANEL_WIDTH = 380  # the panel stands right of the digital box (in the free space of a wide screen)
+IMAGE_HEIGHT = 120
 TILE_MIN_WIDTH = 170
 FRAME_SIZE = (640, 240)  # size (w, h) the pictures are prepared in; they are scaled to the tile
 POLL_MS = 100
@@ -205,26 +205,27 @@ class WatcherPanel(QFrame):
         super().__init__(parent)
         self.setObjectName("watcherPanel")
         self.setStyleSheet(PANEL_STYLE)
-        self.setFixedHeight(PANEL_HEIGHT)
+        self.setFixedWidth(PANEL_WIDTH)
         self._session = None
         self._tiles = {}
         self._windows = {}
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(6, 4, 6, 4)
-        outer.setSpacing(3)
+        outer.setContentsMargins(6, 6, 6, 6)
+        outer.setSpacing(4)
         self.status = QLabel("STATUS AUTO TESTS")
+        self.status.setWordWrap(True)
         outer.addWidget(self.status)
-        self._row = QHBoxLayout()
-        self._row.setContentsMargins(0, 0, 0, 0)
-        self._row.setSpacing(10)
+        self._row = QVBoxLayout()
+        self._row.setContentsMargins(0, 0, 4, 0)
+        self._row.setSpacing(8)
         container = QWidget()
         container.setObjectName("watcherTiles")
         container.setLayout(self._row)
-        self._row.addStretch(0)
+        self._row.addStretch(1)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         scroll.setWidget(container)
         outer.addWidget(scroll, 1)
         self._timer = QTimer(self)
@@ -373,7 +374,7 @@ class WatcherPanel(QFrame):
             tile = CameraTile(event[2])
             tile.clicked.connect(lambda ip=event[1]: self.open_camera(ip))
             self._tiles[event[1]] = tile
-            self._row.insertWidget(self._row.count() - 1, tile, 1)
+            self._row.insertWidget(self._row.count() - 1, tile)
         elif kind == "progress":
             self.status.setText(f"Scanned {event[1]}/{event[2]} addresses | {len(self._tiles)} cameras")
         elif kind == "done":

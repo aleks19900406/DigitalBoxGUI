@@ -215,6 +215,10 @@ class LayoutEditMixin:
                              round(rect.height() * scale) + delta.height())
         self._snapping = False
 
+    def content_window_size(self):
+        """Size of the window without the top bar and the camera panel: the size that is saved."""
+        return (self.width() - self.watcher_extra_width(), self.height() - self.watcher_extra_height())
+
     def view_area(self, full):
         """The part of the form that has to be visible: the area of the visible controls (while editing also
         the whole default form, so a control can be dragged to any free place). A window that is wider or higher
@@ -233,9 +237,9 @@ class LayoutEditMixin:
             return
         width, height = self.window_sizes.get("full", (rect.width(), rect.height()))
         # compact layout without a saved size: as large as the screen allows
-        fit_window_to_screen(self, width, height + self.watcher_extra_height(),
+        fit_window_to_screen(self, width + self.watcher_extra_width(), height + self.watcher_extra_height(),
                              enlarge=compact_layout_wanted() and "full" not in self.window_sizes)
-        self._applied_size = (self.width(), self.height() - self.watcher_extra_height())
+        self._applied_size = self.content_window_size()
 
     def change_view_area(self):
         """EDIT LAYOUT on/off or controls moved/removed: the window keeps the scale, so it shrinks (grows)
@@ -252,7 +256,7 @@ class LayoutEditMixin:
         if self.isMaximized() or self.isFullScreen():
             return
         self._fit_window_to_view(scale)
-        self._applied_size = (self.width(), self.height() - self.watcher_extra_height())
+        self._applied_size = self.content_window_size()
         if not self.layout_edit:
             self.window_sizes["full"] = self._applied_size
             self._save_layout()
@@ -267,7 +271,7 @@ class LayoutEditMixin:
         if (self.isMaximized() or self.isFullScreen() or self.isMinimized() or not self.isVisible()
                 or self.layout_edit):
             return
-        size = (self.width(), self.height() - self.watcher_extra_height())
+        size = self.content_window_size()
         if size == self._applied_size:
             return
         self._applied_size = size

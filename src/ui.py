@@ -843,16 +843,17 @@ class MainWindow(ConnectionMixin, SavingMixin, DigitalControlsMixin, AnalogContr
             QMessageBox.warning(self, "STATUS AUTO TESTS", f"Watcher ni bilo mogoce zagnati.\n\n{error}")
             return
         self.ButtonStatusAutoTests.setStyleSheet(ButtonStyleOn2)
-        self._resize_for_watcher_panel(self.watcher_panel.height(), show=True)
+        self._resize_for_watcher_panel(self.watcher_panel.width(), show=True)
 
     def hide_watcher_panel(self):
         self.watcher_panel.stop()
         self.ButtonStatusAutoTests.setStyleSheet(ButtonStyleOff2)
-        self._resize_for_watcher_panel(-self.watcher_panel.height(), show=False)
+        self._resize_for_watcher_panel(-self.watcher_panel.width(), show=False)
 
     def setup_watcher_panel(self):
-        """The top bar (box version left, clock right) and the watcher panel sit above the (scaled) digital box
-        in the central area of the window, so they are always in the corners of the window."""
+        """The top bar (box version left, clock right) sits above the (scaled) digital box in the central area of
+        the window, so it is always in the corners of the window. The STATUS AUTO TESTS panel stands right of the
+        digital box (in the free space of a wide screen), so the digital box keeps its size when it is opened."""
         self.watcher_panel = WatcherPanel()
         self.watcher_panel.stopped.connect(self.hide_watcher_panel)
         self.top_bar = QWidget()
@@ -868,13 +869,18 @@ class MainWindow(ConnectionMixin, SavingMixin, DigitalControlsMixin, AnalogContr
         bar.addWidget(self.BOX_VERSION)
         bar.addStretch(1)
         bar.addWidget(self.date_and_time)
+        body = QWidget()
+        row = QHBoxLayout(body)
+        row.setContentsMargins(0, 0, 0, 0)
+        row.setSpacing(0)
+        row.addWidget(self.scaled_view, 1)
+        row.addWidget(self.watcher_panel)
         container = QWidget()
         layout = QVBoxLayout(container)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(0)
         layout.addWidget(self.top_bar)
-        layout.addWidget(self.watcher_panel)
-        layout.addWidget(self.scaled_view, 1)
+        layout.addWidget(body, 1)
         self.setCentralWidget(container)
         self.clock_timer = QTimer(self)
         self.clock_timer.setInterval(1000)
@@ -891,34 +897,36 @@ class MainWindow(ConnectionMixin, SavingMixin, DigitalControlsMixin, AnalogContr
             f'&nbsp;&nbsp;<span style="font-size:10pt; color:#94a3b8;">{date}</span>')
 
     def watcher_extra_height(self):
-        """Height of the top bar and of the STATUS AUTO TESTS panel while it is shown (not part of the saved
-        window size, which is the size of the digital box itself)."""
+        """Height of the top bar (not part of the saved window size, which is the size of the digital box itself)."""
+        return TOP_BAR_HEIGHT if getattr(self, "top_bar", None) is not None else 0
+
+    def watcher_extra_width(self):
+        """Width of the STATUS AUTO TESTS panel while it is shown (not part of the saved window size either)."""
         panel = getattr(self, "watcher_panel", None)
-        bar = getattr(self, "top_bar", None)
-        extra = TOP_BAR_HEIGHT if bar is not None else 0
-        return extra + (panel.height() if panel is not None and not panel.isHidden() else 0)
+        return panel.width() if panel is not None and not panel.isHidden() else 0
 
     def _resize_for_watcher_panel(self, delta, show):
-        """The window grows (shrinks) by the panel, so the digital box keeps its size. On a small screen the
-        window only grows as far as the screen allows and gets its old size back when the panel is hidden."""
+        """The window grows (shrinks) by the width of the panel, so the digital box keeps its size. On a small
+        screen the window only grows as far as the screen allows and gets its old size back when the panel is
+        hidden. A maximized window keeps its size: the digital box then uses the width it does not need anyway."""
         if show:
             self.watcher_panel.show()
         if not (self.isMaximized() or self.isFullScreen()):
             self._snapping = True
             if show:
                 self._size_without_watcher = self.size()
-                height = self.height() + delta
+                width = self.width() + delta
                 screen = self.screen()
                 if screen is not None:
                     frame = self.frameGeometry()
-                    room = screen.availableGeometry().bottom() - frame.top() - (frame.height() - self.height())
-                    height = min(height, room)
-                self.resize(self.width(), max(self.height(), height))
+                    room = screen.availableGeometry().right() - frame.left() - (frame.width() - self.width())
+                    width = min(width, room)
+                self.resize(max(self.width(), width), self.height())
                 self._size_with_watcher = self.size()
             elif getattr(self, "_size_with_watcher", None) == self.size() and getattr(self, "_size_without_watcher", None):
                 self.resize(self._size_without_watcher)
             else:
-                self.resize(self.width(), max(1, self.height() + delta))
+                self.resize(max(1, self.width() + delta), self.height())
             self._snapping = False
         if not show:
             self.watcher_panel.hide()
