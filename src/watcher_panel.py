@@ -18,7 +18,7 @@ from PyQt6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QMessageBox, QProgress
                              QVBoxLayout, QWidget)
 
 PANEL_WIDTH = 380  # the panel stands right of the digital box (in the free space of a wide screen)
-IMAGE_HEIGHT = 120
+IMAGE_MIN_HEIGHT = 44  # below this the panel scrolls instead of shrinking the pictures further
 TILE_MIN_WIDTH = 170
 FRAME_SIZE = (640, 240)  # size (w, h) the pictures are prepared in; they are scaled to the tile
 POLL_MS = 100
@@ -88,7 +88,8 @@ class CameraTile(QFrame):
         layout.setContentsMargins(4, 3, 4, 3)
         layout.setSpacing(2)
         self.title = QLabel(title)
-        self.image = ImageLabel("Connecting...", IMAGE_HEIGHT)
+        self.image = ImageLabel("Connecting...")
+        self.image.setMinimumHeight(IMAGE_MIN_HEIGHT)
         self.status = QLabel("Connecting")
         self.status.setStyleSheet(f"color: {COLOR_WARNING};")
         self.bar = QProgressBar()
@@ -98,8 +99,12 @@ class CameraTile(QFrame):
         self.detail = QLabel()
         self.detail.setWordWrap(True)
         self.detail.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignLeft)
-        self.detail.setFixedHeight(34)
-        for widget in (self.title, self.image, self.status, self.bar, self.detail):
+        self.detail.setFixedHeight(32)
+        for widget in (self.title, self.status, self.bar, self.detail):
+            widget.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+        layout.addWidget(self.title)
+        layout.addWidget(self.image, 1)  # the picture takes the height that is left, so all cameras fit
+        for widget in (self.status, self.bar, self.detail):
             layout.addWidget(widget)
         # the tile keeps its size while the slider is hidden
         for widget in (self.bar, self.detail):
@@ -221,7 +226,7 @@ class WatcherPanel(QFrame):
         container = QWidget()
         container.setObjectName("watcherTiles")
         container.setLayout(self._row)
-        self._row.addStretch(1)
+        self._row.addStretch(0)
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
@@ -374,7 +379,7 @@ class WatcherPanel(QFrame):
             tile = CameraTile(event[2])
             tile.clicked.connect(lambda ip=event[1]: self.open_camera(ip))
             self._tiles[event[1]] = tile
-            self._row.insertWidget(self._row.count() - 1, tile)
+            self._row.insertWidget(self._row.count() - 1, tile, 1)  # equal height: all cameras are visible
         elif kind == "progress":
             self.status.setText(f"Scanned {event[1]}/{event[2]} addresses | {len(self._tiles)} cameras")
         elif kind == "done":
